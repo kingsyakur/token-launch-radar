@@ -244,6 +244,7 @@
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(2, Math.round(100 * r.implied_value_usd / max)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }))),
         el('td', { class: 'band', text: fmtUsd(r.band_low_usd) + ' – ' + fmtUsd(r.band_high_usd) }),
+        el('td', null, el('span', { class: 'conf ' + r.model.confidence, title: 'Estimate confidence from peer depth and missing inputs' }, el('i'), r.model.confidence)),
         el('td', null, el('span', { class: 'tag ' + (r.origin === 'watchlist' ? 'w' : 'd'), text: r.origin })));
       tbody.appendChild(tr);
     });
@@ -255,7 +256,7 @@
           sortTh('rank', 'Rank'), sortTh('name', 'Protocol'), sortTh('tvl', 'TVL'),
           sortTh('growth', '7d Δ'), sortTh('age', 'Tracked'), sortTh('mult', 'Multiple'),
           el('th', { scope: 'col', text: 'Implied value' }), el('th', { scope: 'col', text: 'Band p25–p75' }),
-          el('th', { scope: 'col', text: 'Origin' }))),
+          el('th', { scope: 'col', text: 'Conf.' }), el('th', { scope: 'col', text: 'Origin' }))),
         tbody))));
   }
 
@@ -300,7 +301,7 @@
         el('li', { text: 'Peers: ' + st.peers + ' snapshot protocols with a token already trading (positive mcap, ticker or CoinGecko id), after the same exclusions candidates face. Their mcap/TVL ratios are clamped to ' + m.ratio_floor + '–' + m.ratio_cap + ' before any median is taken.' }),
         el('li', { text: 'Candidacy: no token recorded (mcap, gecko_id and symbol all null) and none of the visible exclusions — no bridge or staking categories, no versioned names, no wrapped/staked products, no exchange-prefixed names. Discovery rows add "parent relationship unverified": the record shows no token, which is not proof none exists.' }),
         el('li', { text: 'Growth adjusts ±' + m.growth_clip + '% at most and halves its weight; maturity rewards time tracked with no token, rising from ' + m.maturity_base + ' toward ' + (m.maturity_base + m.maturity_gain).toFixed(2) + '. Missing change or listing date takes multiplier 1 and is flagged in the detail view.' }),
-        el('li', { text: 'The band beside each value reuses the same shrinkage on the peers\' 25th and 75th percentile ratios with every other input held fixed — a sensitivity band, not a confidence interval.' }),
+        el('li', { text: 'The band beside each value reuses the same shrinkage on the peers\' 25th and 75th percentile ratios with every other input held fixed — a sensitivity band, not a confidence interval. The Conf. column grades the evidence behind a row: high needs 8+ category peers and no missing input; a thin category or missing figures reads low.' }),
         el('li', { text: 'No protocol name appears in the model: one function scores every row, which is how the radar surfaces launches a hand-kept list would miss.' })));
   }
 
@@ -336,7 +337,8 @@
       eqRow('Applied multiple (shrunk)', fmtMult(r.model.multiple)),
       eqRow('7d TVL change → growth ×', (r.model.growth_pct === null ? 'missing → 1.000' : fmtPct(r.model.growth_pct) + ' → ' + r.model.growth_multiplier.toFixed(3))),
       eqRow('Days tracked → maturity ×', (r.age_days === null ? 'missing → 1.000' : fmtAge(r.age_days) + ' → ' + r.model.maturity_multiplier.toFixed(3))),
-      eqRow('Implied value', fmtUsd(r.implied_value_usd), 'total'));
+      eqRow('Implied value', fmtUsd(r.implied_value_usd), 'total'),
+      eqRow('Estimate confidence', r.model.confidence + ' — ' + (r.model.confidence === 'high' ? 'deep peer sample, no missing inputs' : r.model.confidence === 'medium' ? 'some thin evidence or a missing input' : 'thin peer sample or missing inputs')));
     why.appendChild(eq);
     why.appendChild(el('div', { class: 'bandbox' },
       el('b', { text: fmtUsd(r.band_low_usd) + ' – ' + fmtUsd(r.band_high_usd) }),

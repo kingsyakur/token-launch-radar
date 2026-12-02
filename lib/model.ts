@@ -236,6 +236,7 @@ export interface Estimate {
   age_days: number | null;
   maturity_multiplier: number;
   missing: string[];
+  confidence: 'high' | 'medium' | 'low';
 }
 
 /** The implied value of one candidate, every input from the snapshot, every adjustment explainable. */
@@ -269,6 +270,10 @@ export function estimateValue(
   const implied = Math.min(model.implied_cap, Math.max(1, Math.round(shared * cat.multiple)));
   const bandLow = Math.min(model.implied_cap, Math.max(1, Math.round(shared * cat.low)));
   const bandHigh = Math.min(model.implied_cap, Math.max(1, Math.round(shared * cat.high)));
+  // How much the estimate leans on evidence: deep peer samples with full inputs read high, thin
+  // categories or missing figures read low. It grades the data behind the number, never the number.
+  const confidence: Estimate['confidence'] =
+    cat.peers >= 8 && missing.length === 0 ? 'high' : cat.peers <= 2 || missing.length >= 2 ? 'low' : 'medium';
   return {
     implied,
     band_low: Math.min(bandLow, implied),
@@ -283,6 +288,7 @@ export function estimateValue(
     age_days: age,
     maturity_multiplier: maturityMult,
     missing,
+    confidence,
   };
 }
 
@@ -304,6 +310,13 @@ export function suggestedCapital(p: SnapshotProtocol): number {
   if (p.tvl_usd >= 250_000_000) return 200;
   if (p.tvl_usd >= 50_000_000) return 100;
   return 50;
+}
+
+/** A TVL figure as compact words for plan text: $2.8B, $310M, $18M. */
+function tvlShort(tvl: number): string {
+  if (tvl >= 1e9) return `${(tvl / 1e9).toFixed(1)}B`;
+  if (tvl >= 1e6) return `${Math.round(tvl / 1e6)}M`;
+  return `${Math.round(tvl / 1e3)}K`;
 }
 
 /** Weeks of regular activity to aim for: newer records get a longer qualifying habit. */
@@ -415,7 +428,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '20-30 minutes',
     },
     {
-      text: `Set up a dedicated wallet for this farm on ${chain}, fund it with the gas token plus about $${capital} of working capital, and keep the seed phrase offline. Budget a few dollars of gas; exact fees vary by network conditions.`,
+      text: `Set up a dedicated wallet for this farm on ${chain}, fund it with that chain's gas token plus about $${capital} of working capital, and keep the seed phrase offline. A position of this size is a small fraction of the protocol's $${tvlShort(p.tvl_usd)} TVL, so it should not move its markets.`,
       cost: `about $${capital} capital plus roughly $3-10 of gas`,
       time: '15 minutes',
     },
@@ -481,6 +494,7 @@ export interface BoardRow {
     growth_multiplier: number;
     maturity_multiplier: number;
     missing: string[];
+    confidence: 'high' | 'medium' | 'low';
   };
   farm_steps: string[];
 }
@@ -546,6 +560,7 @@ export function buildBoard(
       growth_multiplier: round6(s.est.growth_multiplier),
       maturity_multiplier: round6(s.est.maturity_multiplier),
       missing: s.est.missing,
+      confidence: s.est.confidence,
     },
     farm_steps: farmSteps(s.p, s.est.age_days).map(stepText),
   }));
