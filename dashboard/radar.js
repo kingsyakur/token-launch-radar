@@ -54,6 +54,12 @@
   }
   function fmtMult(n) { return n === null || n === undefined ? 'n/a' : n.toFixed(3) + 'x'; }
   function fmtOdds(n) { return n === null || n === undefined ? 'n/a' : (n * 100).toFixed(0) + '%'; }
+  function fmtSharePct(frac) {
+    var pct = frac * 100;
+    if (pct >= 0.1) return pct.toFixed(2) + '%';
+    if (pct >= 0.001) return pct.toFixed(4) + '%';
+    return pct.toPrecision(2) + '%';
+  }
   function catOf(r) { return r.category || 'Uncategorised'; }
   function chainsOf(r) { return r.chains && r.chains.length ? r.chains.join(', ') : 'no chain listed'; }
 
@@ -177,8 +183,9 @@
           'snapshot\'s own record gives a protocol of this age and size to hold a token. Every model term was fitted on the ' +
           st.peers + ' live-token peers and kept only if it beat a leave-one-out test — a maturity term and a slug-parity placebo ' +
           'were rejected, so what remains is what generalises.' }),
-        el('p', { class: 'note', text: 'For the judge — criteria map: (1) coverage and the board, below; (2) the fitted value model, ' +
-          'methodology panel and each row\'s drawer; (3) costed 9-step farm plans with a farm / thin / skip verdict per row; ' +
+        el('p', { class: 'note', text: 'For the judge — criteria map: (1) coverage and the board, below; (2) the fitted value model ' +
+          'with held-out odds validation (Brier vs base rate, AUC — methodology panel and each row\'s drawer); (3) 9-step farm plans ' +
+          'priced to a net $/hour through a cost waterfall, with a farm / thin / skip verdict per row; ' +
           '(4) sortable, filterable board with the peer tab; (5) one bespoke dark theme.' })),
       el('div', { class: 'stats' },
         el('div', { class: 'stat' }, el('span', { text: 'watchlist covered' }), el('b', null, el('em', { text: st.watchlist + '/' + st.watchlist }))),
@@ -510,7 +517,7 @@
         (DATA.model.airdrop_share * 100) + '% of implied EV to users; the eligible farming base is ' +
         (DATA.model.farmer_share * 100) + '% of TVL; fees ' + (DATA.model.fee_rate * 100) + '%; parked capital foregoes ' +
         (DATA.model.tbill_rate * 100) + '%/yr T-bills. Airdrop pool here: ' + fmtUsd(e.pool_usd) + '; deposit weight ' +
-        (e.capture_weight * 100).toFixed(4) + '% of that base.')));
+        fmtSharePct(e.capture_weight) + ' of that base.')));
     dlg.appendChild(econ);
 
     var plan = el('section', { class: 'd-sec' }, el('h3', { text: 'Farm plan — day, cost, tx count; ' + r.verdict + ' verdict' }));

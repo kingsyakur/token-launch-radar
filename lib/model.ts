@@ -903,7 +903,7 @@ export function farmEconomics(p: SnapshotProtocol, est: Estimate, steps: FarmSte
   return {
     deposit_usd: deposit,
     pool_usd: Math.round(pool),
-    capture_weight: round4(capture),
+    capture_weight: Math.round(capture * 1e9) / 1e9,
     gross_usd: Math.round(gross * 100) / 100,
     gas_usd: Math.round(gasUsd * 100) / 100,
     fee_usd: Math.round(feeUsd * 100) / 100,
