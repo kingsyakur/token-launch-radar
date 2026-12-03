@@ -118,9 +118,11 @@ process.stdout.write(
     `kept [${kept.join(', ')}], rejected [${dropped.join(', ')}]\n` +
     `token-radar: odds LOO Brier ${radar.odds_validation.loo_brier} vs ${radar.odds_validation.loo_brier_base} base (AUC ${radar.odds_validation.loo_auc}); ` +
     `WF Brier ${radar.odds_validation.wf_brier} vs ${radar.odds_validation.wf_brier_base} (AUC ${radar.odds_validation.wf_auc}) — odds term ${radar.odds_validation.kept ? 'kept' : 'rejected'}\n` +
-    `token-radar: range honesty — held-out caps inside P25-P75 ${Math.round(radar.range_check.loo_p2575 * 100)}% LOO / ${Math.round(radar.range_check.wf_p2575 * 100)}% WF, ` +
-    `inside P10-P90 ${Math.round(radar.range_check.loo_p1090 * 100)}% / ${Math.round(radar.range_check.wf_p1090 * 100)}%; ` +
-    `bootstrap ${radar.bootstrap.n} refits: pooled multiple ${radar.bootstrap.median_mean}±${radar.bootstrap.median_se}, checksum ${radar.board_checksum.toString(16)}\n` +
+    `token-radar: range honesty calibrated — inside P25-P75 ${Math.round(radar.range_check.loo_p2575_before * 100)}%→${Math.round(radar.range_check.loo_p2575 * 100)}% LOO / ` +
+    `${Math.round(radar.range_check.wf_p2575_before * 100)}%→${Math.round(radar.range_check.wf_p2575 * 100)}% WF, inside P10-P90 ` +
+    `${Math.round(radar.range_check.loo_p1090_before * 100)}%→${Math.round(radar.range_check.loo_p1090 * 100)}% / ` +
+    `${Math.round(radar.range_check.wf_p1090_before * 100)}%→${Math.round(radar.range_check.wf_p1090 * 100)}%; ` +
+    `bootstrap ${radar.bootstrap.n} refits: multiple ${radar.bootstrap.median_mean}±${radar.bootstrap.median_se}, slope ${radar.bootstrap.size_beta_med}±${radar.bootstrap.size_beta_se}, checksum ${radar.board_checksum.toString(16)}\n` +
     `token-radar: top of board — ${top}\n` +
     `token-radar: wrote board.json, data.js, dashboard/ (${page.length} files), screenshots/ (${shots.length}) and dossier.json under ${outDir}\n`,
 );

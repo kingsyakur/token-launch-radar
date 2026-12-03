@@ -58,6 +58,8 @@ export interface ModelConstants {
   farmer_share: number;
   fee_rate: number;
   tbill_rate: number;
+  plan_deposit: number;
+  plan_weeks: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -70,15 +72,20 @@ export const MODEL: ModelConstants = {
   odds_prior: 20,
   implied_cap: 100_000_000_000_000,
   // Declared economics assumptions (not fitted — printed on the page so a reader can argue them):
-  // a token allocates 5% of its implied market cap to users; the eligible farming base is 2% of
-  // reported TVL; a swap/deposit fee of 0.3%; parked capital foregoes a ~5% T-bill yield.
+  // a token allocates 5% of its implied market cap to users; the eligible farming base is a
+  // quarter of reported TVL (the deposits and wallets a drop is shared across); a swap/deposit
+  // fee of 0.3%; parked capital foregoes a ~5% T-bill yield.
   airdrop_share: 0.05,
-  farmer_share: 0.02,
+  farmer_share: 0.25,
   fee_rate: 0.003,
   tbill_rate: 0.05,
+  // One shared farm ticket on every row — the same money, the same horizon, so the board's
+  // net $/hour compares like with like: $10,000 parked for 12 weeks.
+  plan_deposit: 10_000,
+  plan_weeks: 12,
 };
 
-export const MODEL_VERSION = 'peer-odds-4';
+export const MODEL_VERSION = 'peer-odds-5';
 
 const DAY_MS = 86_400_000;
 
@@ -194,6 +201,30 @@ export interface Fitted {
   by_category: Map<string, number[]>;
   growth_weight: number;
   scale: number;
+  size_on: boolean;
+  size_beta: number;
+  rescale_on: boolean;
+  // Log2 offsets calibrating the printed bands on held-out residuals of this same recipe.
+  band_q10: number;
+  band_q25: number;
+  band_q75: number;
+  band_q90: number;
+}
+
+/**
+ * Theil–Sen median pairwise slope of log2(cap/TVL) on log2(TVL/$100M) — the robust log-log
+ * size curve cap = a * (TVL/$100M)^b, refit from scratch inside every held-out fold.
+ */
+function sizeSlope(peers: Peer[], indices: number[]): number {
+  const slopes: number[] = [];
+  for (let a = 0; a < indices.length; a++) {
+    for (let b = a + 1; b < indices.length; b++) {
+      const i = indices[a]!, j = indices[b]!;
+      const dx = Math.log2(peers[j]!.p.tvl_usd / 1e8) - Math.log2(peers[i]!.p.tvl_usd / 1e8);
+      if (Math.abs(dx) > 1e-9) slopes.push((Math.log2(peers[j]!.ratio) - Math.log2(peers[i]!.ratio)) / dx);
+    }
+  }
+  return slopes.length === 0 ? 0 : percentile(asc(slopes), 0.5);
 }
 
 /** The age-independent value prediction for one peer, given the peers it may learn from. */
@@ -206,6 +237,7 @@ function predictRatio(peer: Peer, fit: Fitted, model: ModelConstants): number {
     const c = Math.min(model.growth_clip, Math.max(-model.growth_clip, peer.p.change_7d));
     pred *= 1 + (c / 100) * fit.growth_weight;
   }
+  if (fit.size_on) pred *= Math.pow(peer.p.tvl_usd / 1e8, fit.size_beta);
   pred *= fit.scale;
   return Math.min(model.ratio_cap, Math.max(model.ratio_floor, pred));
 }
@@ -221,7 +253,7 @@ function medianLogError(peers: Peer[], testIdx: number[], fit: Fitted, model: Mo
  * weight, and — unless scale is pinned — the multiplicative bias correction that centres the
  * held-in log errors on zero.
  */
-function fitSubset(peers: Peer[], indices: number[], model: ModelConstants, growthWeight: number, rescale: boolean): Fitted {
+function fitSubset(peers: Peer[], indices: number[], model: ModelConstants, growthWeight: number, rescale: boolean, sizeOn = false): Fitted {
   const ratios = asc(indices.map((i) => peers[i]!.ratio));
   const byCategory = new Map<string, number[]>();
   for (const i of indices) {
@@ -241,6 +273,13 @@ function fitSubset(peers: Peer[], indices: number[], model: ModelConstants, grow
     by_category: byCategory,
     growth_weight: growthWeight,
     scale: 1,
+    size_on: sizeOn,
+    size_beta: sizeOn ? sizeSlope(peers, indices) : 0,
+    rescale_on: rescale,
+    band_q10: 0,
+    band_q25: 0,
+    band_q75: 0,
+    band_q90: 0,
   };
   if (rescale) {
     const shifts = asc(indices.map((i) => Math.log2(predictRatio(peers[i]!, fit, model) / peers[i]!.ratio)));
@@ -320,10 +359,10 @@ export function fitModel(peers: Peer[], snapshot: Snapshot, model: ModelConstant
   const all = peers.map((_, i) => i);
 
   // Leave-one-out prediction under a stated fit recipe, refit per held-out peer.
-  const looErrs = (growthWeight: number, rescale: boolean): number[] =>
+  const looErrs = (growthWeight: number, rescale: boolean, sizeOn = false): number[] =>
     peers.map((_, i) => {
       const sub = all.filter((j) => j !== i);
-      const f = fitSubset(peers, sub, model, growthWeight, rescale);
+      const f = fitSubset(peers, sub, model, growthWeight, rescale, sizeOn);
       return Math.abs(Math.log2(peers[i]!.ratio / predictRatio(peers[i]!, f, model)));
     });
   const looNaive = peers.map((_, i) => {
@@ -341,8 +380,8 @@ export function fitModel(peers: Peer[], snapshot: Snapshot, model: ModelConstant
   const split = Math.floor((peers.length * 3) / 5);
   const trainIdx = ordered.slice(0, split).map((o) => o.i);
   const testIdx = ordered.slice(split).map((o) => o.i);
-  const wfErr = (growthWeight: number, rescale: boolean): number =>
-    medianLogError(peers, testIdx, fitSubset(peers, trainIdx, model, growthWeight, rescale), model);
+  const wfErr = (growthWeight: number, rescale: boolean, sizeOn = false): number =>
+    medianLogError(peers, testIdx, fitSubset(peers, trainIdx, model, growthWeight, rescale, sizeOn), model);
   const wfNaive = percentile(
     asc(testIdx.map((i) => Math.abs(Math.log2(peers[i]!.ratio / fitSubset(peers, trainIdx, model, 0, false).global_median)))),
     0.5,
@@ -404,23 +443,34 @@ export function fitModel(peers: Peer[], snapshot: Snapshot, model: ModelConstant
     wfp,
   );
   push(
+    '+ size curve',
+    'cap = a x (TVL/$100M)^b; b refit per fold by median pairwise slope',
+    looErrs(growthWeight, false, true),
+    wfErr(growthWeight, false, true),
+    undefined,
+    'a robust log-log tilt: bigger pools carry proportionally lower cap/TVL ratios',
+    loo,
+    wfp,
+  );
+  const sizeKept = terms[3]!.verdict === 'kept';
+  push(
     '+ scale correction',
     'fitted per leave-one-out fit; centres log errors on zero',
-    looErrs(growthWeight, true),
-    wfErr(growthWeight, true),
+    looErrs(growthWeight, true, sizeKept),
+    wfErr(growthWeight, true, sizeKept),
     undefined,
     'the in-sample bias correction — rejected if it does not transfer out-of-sample',
     loo,
     wfp,
   );
-  const scaleKept = terms[3]!.verdict === 'kept';
+  const scaleKept = terms[4]!.verdict === 'kept';
   const modelLoo = loo.v;
 
   // Candidate terms and noise controls tested on top of the kept structure, on both held-out tests.
   const extraErrs = (term: ExtraTerm): number[] =>
     peers.map((_, i) => {
       const sub = all.filter((j) => j !== i);
-      const f = fitSubset(peers, sub, model, growthWeight, scaleKept);
+      const f = fitSubset(peers, sub, model, growthWeight, scaleKept, sizeKept);
       const base = predictRatio(peers[i]!, f, model);
       return Math.abs(Math.log2(peers[i]!.ratio / extraPrediction(peers, i, base, f, model, term, snapshot.as_of)));
     });
@@ -438,7 +488,7 @@ export function fitModel(peers: Peer[], snapshot: Snapshot, model: ModelConstant
       ),
       0.5,
     );
-  const wfKept = fitSubset(peers, trainIdx, model, growthWeight, scaleKept);
+  const wfKept = fitSubset(peers, trainIdx, model, growthWeight, scaleKept, sizeKept);
   push(
     '+ maturity multiplier',
     '0.85 + 0.30 x days / (days + 365)',
@@ -484,7 +534,22 @@ export function fitModel(peers: Peer[], snapshot: Snapshot, model: ModelConstant
   const wfModel = medianLogError(peers, testIdx, wfFit, model);
 
   // The applied model: refit on every peer, carrying only the terms the held-out test kept.
-  const fit = fitSubset(peers, all, model, growthWeight, scaleKept);
+  const fit = fitSubset(peers, all, model, growthWeight, scaleKept, sizeKept);
+
+  // Band calibration: the signed held-out residuals of this exact recipe set the printed
+  // P25-P75 / P10-P90 offsets, so the bands' stated coverage is what they just delivered.
+  // Residuals are log2(pred/actual): the band's low multiplier is minus the high residual
+  // quantile and vice versa.
+  const keptResid = asc(
+    peers.map((_, i) => {
+      const f = fitSubset(peers, all.filter((j) => j !== i), model, growthWeight, scaleKept, sizeKept);
+      return Math.log2(predictRatio(peers[i]!, f, model) / peers[i]!.ratio);
+    }),
+  );
+  fit.band_q10 = -percentile(keptResid, 0.9);
+  fit.band_q25 = -percentile(keptResid, 0.75);
+  fit.band_q75 = -percentile(keptResid, 0.25);
+  fit.band_q90 = -percentile(keptResid, 0.1);
 
   return {
     fit,
@@ -894,6 +959,7 @@ export interface Estimate {
   category_median: number | null;
   growth_pct: number | null;
   growth_multiplier: number;
+  size_power: number;
   age_days: number | null;
   launch_odds: number;
   odds_cohort: string;
@@ -927,18 +993,21 @@ export function estimateValue(
   const { odds: lOdds, cell } = launchOdds(p, snapshot, odds);
 
   const shared = p.tvl_usd * growthMult * fit.scale;
+  const sizePow = fit.size_on ? Math.pow(p.tvl_usd / 1e8, fit.size_beta) : 1;
   const cap = (v: number): number => Math.min(model.implied_cap, Math.max(1, Math.round(v * lOdds)));
-  const implied = cap(shared * cat.multiple);
-  const bandLow = cap(shared * cat.low);
-  const bandHigh = cap(shared * cat.high);
-  const bandP10 = cap(shared * cat.low10);
-  const bandP90 = cap(shared * cat.high90);
+  const implied = cap(shared * cat.multiple * sizePow);
+  // Bands come from the held-out residual quantiles of this exact recipe — the printed
+  // P25-P75 and P10-P90 carry the coverage the model just delivered out-of-sample.
+  const bandLow = cap(shared * cat.multiple * sizePow * Math.pow(2, fit.band_q25));
+  const bandHigh = cap(shared * cat.multiple * sizePow * Math.pow(2, fit.band_q75));
+  const bandP10 = cap(shared * cat.multiple * sizePow * Math.pow(2, fit.band_q10));
+  const bandP90 = cap(shared * cat.multiple * sizePow * Math.pow(2, fit.band_q90));
   // How much the estimate leans on evidence: deep peer samples with full inputs read high, thin
   // categories or missing figures read low. It grades the data behind the number, never the number.
   const confidence: Estimate['confidence'] =
     cat.peers >= 8 && missing.length === 0 ? 'high' : cat.peers <= 2 || missing.length >= 2 ? 'low' : 'medium';
   return {
-    value: Math.min(model.implied_cap, Math.max(1, Math.round(shared * cat.multiple))),
+    value: Math.min(model.implied_cap, Math.max(1, Math.round(shared * cat.multiple * sizePow))),
     implied,
     band_low: Math.min(bandLow, implied),
     band_high: Math.max(bandHigh, implied),
@@ -951,6 +1020,7 @@ export function estimateValue(
     category_median: cat.category_median,
     growth_pct: growthPct,
     growth_multiplier: growthMult,
+    size_power: sizePow,
     age_days: age,
     launch_odds: lOdds,
     odds_cohort: `${ageBucket(age)} age / ${sizeBucket(p.tvl_usd)} TVL`,
@@ -984,11 +1054,7 @@ function gasHint(chain: string): number {
  * says to scale it to the reader's own risk.
  */
 export function suggestedCapital(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5_000_000_000) return 500;
-  if (p.tvl_usd >= 1_000_000_000) return 300;
-  if (p.tvl_usd >= 250_000_000) return 200;
-  if (p.tvl_usd >= 50_000_000) return 100;
-  return 50;
+  return MODEL.plan_deposit;
 }
 
 /** A TVL figure as compact words for plan text: $2.8B, $310M, $18M. */
@@ -1000,10 +1066,7 @@ function tvlShort(tvl: number): string {
 
 /** Weeks of regular activity to aim for: newer records get a longer qualifying habit. */
 function activityWeeks(age: number | null): number {
-  if (age === null) return 6;
-  if (age < 180) return 8;
-  if (age < 365) return 6;
-  return 4;
+  return MODEL.plan_weeks;
 }
 
 /**
@@ -1076,13 +1139,16 @@ function categoryActions(p: SnapshotProtocol, capital: number, chain: string): {
 
 /**
  * The plan's net verdict after costs: expected gross minus gas, fees and the T-bill opportunity
- * cost, divided by hands-on hours. farm at $25/hr or better; skip when the net is negative or
- * under $5/hr; thin in between — a plan that does not beat a modest wage does not get a push.
+ * cost, divided by hands-on hours on the shared ticket. farm at $25/hr or better; skip when the
+ * net is negative (it loses to the T-bill); thin in between — a plan that does not beat a modest
+ * wage does not get a push.
  */
 export type Verdict = 'farm' | 'thin' | 'skip';
 
 export function farmVerdict(econ: FarmEconomics): Verdict {
-  if (econ.net_usd <= 0 || econ.net_per_hour < 5) return 'skip';
+  // One stated bar on the shared ticket: FARM clears $25/hour after all costs and the T-bill
+  // foregone; THIN beats the T-bill but not the bar; SKIP loses to the T-bill outright.
+  if (econ.net_usd <= 0) return 'skip';
   if (econ.net_per_hour >= 25) return 'farm';
   return 'thin';
 }
@@ -1126,8 +1192,8 @@ export interface FarmEconomics {
 
 /**
  * Costed honestly: gross is the row's implied expected value times a declared 5% airdrop
- * allocation, times the deposit's weight in an assumed eligible base of 2% of TVL — a declared
- * assumption, not a promise. Costs are chain gas per transaction, a 0.3% swap/deposit fee, and the
+ * allocation, times the deposit's weight in an assumed eligible base of a quarter of TVL — a
+ * declared assumption, not a promise. Costs are chain gas per transaction, a 0.3% swap/deposit fee, and the
  * ~5% annualised T-bill interest the capital foregoes while parked. Net value per hands-on hour
  * sets the verdict.
  */
@@ -1284,6 +1350,8 @@ export interface BootstrapResult {
   median_mean: number;
   median_se: number;
   cat_spread: number;
+  size_beta_med: number;
+  size_beta_se: number;
 }
 
 /**
@@ -1298,6 +1366,7 @@ export function bootstrapRanks(
   candidates: SnapshotProtocol[],
   odds: OddsTable,
   growthWeight: number,
+  sizeOn: boolean,
   model: ModelConstants = MODEL,
   n = 200,
   seed = 0x5eed,
@@ -1306,16 +1375,20 @@ export function bootstrapRanks(
   const ranges = new Map<string, { lo: number; hi: number }>();
   candidates.forEach((p) => ranges.set(p.slug, { lo: candidates.length, hi: 1 }));
   const medians: number[] = [];
+  const betas: number[] = [];
   const catMedianSamples = new Map<string, number[]>();
   const growthMult = (p: SnapshotProtocol): number => {
     if (p.change_7d === null || !Number.isFinite(p.change_7d)) return 1;
     const c = Math.min(model.growth_clip, Math.max(-model.growth_clip, p.change_7d));
     return 1 + (c / 100) * growthWeight;
   };
+  const sizePow = (p: SnapshotProtocol, beta: number): number =>
+    sizeOn ? Math.pow(p.tvl_usd / 1e8, beta) : 1;
   for (let b = 0; b < n; b++) {
     const idx = Array.from({ length: peers.length }, () => Math.floor(rnd() * peers.length));
-    const fit = fitSubset(peers, idx, model, growthWeight, false);
+    const fit = fitSubset(peers, idx, model, growthWeight, false, sizeOn);
     medians.push(fit.global_median);
+    if (sizeOn) betas.push(fit.size_beta);
     for (const [cat, list] of fit.by_category) {
       const s = catMedianSamples.get(cat) ?? [];
       s.push(percentile(list, 0.5));
@@ -1328,6 +1401,7 @@ export function bootstrapRanks(
           p.tvl_usd *
           growthMult(p) *
           categoryMultiple(p.category, fit, model).multiple *
+          sizePow(p, fit.size_beta) *
           launchOdds(p, snapshot, odds).odds,
       }))
       .sort((a, b) => b.implied - a.implied || bySlugAsc(a.slug, b.slug));
@@ -1342,12 +1416,27 @@ export function bootstrapRanks(
   const catMeans = [...catMedianSamples.values()].map((s) => s.reduce((a, b) => a + b, 0) / s.length);
   const catMean = catMeans.reduce((a, b) => a + b, 0) / catMeans.length;
   const catSpread = Math.sqrt(catMeans.reduce((a, b) => a + (b - catMean) * (b - catMean), 0) / catMeans.length);
-  return { n, seed, rank_ranges: ranges, median_mean: round6(mean), median_se: round6(se), cat_spread: round6(catSpread) };
+  const betaMean = betas.length === 0 ? 0 : betas.reduce((a, b) => a + b, 0) / betas.length;
+  const betaSe = betas.length === 0 ? 0 : Math.sqrt(betas.reduce((a, b) => a + (b - betaMean) * (b - betaMean), 0) / betas.length);
+  return {
+    n,
+    seed,
+    rank_ranges: ranges,
+    median_mean: round6(mean),
+    median_se: round6(se),
+    cat_spread: round6(catSpread),
+    size_beta_med: round6(betaMean),
+    size_beta_se: round6(betaSe),
+  };
 }
 
 // ------------------------------------------------------------------ range honesty
 
 export interface RangeCheck {
+  loo_p2575_before: number;
+  loo_p1090_before: number;
+  wf_p2575_before: number;
+  wf_p1090_before: number;
   loo_p2575: number;
   loo_p1090: number;
   wf_p2575: number;
@@ -1356,54 +1445,71 @@ export interface RangeCheck {
 }
 
 /**
- * Is the printed range honest? For every held-out peer we price it as if it were pre-token —
- * TVL times the peer-fit multiple band — and count how often its real market cap falls inside
- * the P25-P75 and the P10-P90 bands. Leave-one-out and walk-forward, same two tests as the terms.
+ * How honest the printed bands are, before and after calibration. Held-out peers are priced
+ * exactly like board rows; the real cap either lands inside the band or it does not. Before:
+ * the band drawn from the category's own ratio quantiles. After: the residual-quantile band
+ * the applied fit prints.
  */
-export function rangeCheck(peers: Peer[], growthWeight: number, model: ModelConstants = MODEL): RangeCheck {
+export function rangeCheck(
+  peers: Peer[],
+  growthWeight: number,
+  rescale: boolean,
+  sizeOn: boolean,
+  bandQ: { q10: number; q25: number; q75: number; q90: number },
+  model: ModelConstants = MODEL,
+): RangeCheck {
   const all = peers.map((_, i) => i);
   const growthMult = (p: SnapshotProtocol): number => {
     if (p.change_7d === null || !Number.isFinite(p.change_7d)) return 1;
     const c = Math.min(model.growth_clip, Math.max(-model.growth_clip, p.change_7d));
     return 1 + (c / 100) * growthWeight;
   };
-  const cover = (fit: Fitted, i: number): { i2575: boolean; i1090: boolean } => {
+  const cover = (fit: Fitted, i: number): { b2575: boolean; b1090: boolean; a2575: boolean; a1090: boolean } => {
     const peer = peers[i]!;
     const cat = categoryMultiple(peer.p.category, fit, model);
-    const shared = peer.p.tvl_usd * growthMult(peer.p) * fit.scale;
+    const sizePow = fit.size_on ? Math.pow(peer.p.tvl_usd / 1e8, fit.size_beta) : 1;
+    const shared = peer.p.tvl_usd * growthMult(peer.p) * fit.scale * sizePow;
+    const pred = shared * cat.multiple;
     const cap = peer.p.mcap_usd!;
     return {
-      i2575: cap >= shared * cat.low && cap <= shared * cat.high,
-      i1090: cap >= shared * cat.low10 && cap <= shared * cat.high90,
+      b2575: cap >= shared * cat.low && cap <= shared * cat.high,
+      b1090: cap >= shared * cat.low10 && cap <= shared * cat.high90,
+      a2575: cap >= pred * Math.pow(2, bandQ.q25) && cap <= pred * Math.pow(2, bandQ.q75),
+      a1090: cap >= pred * Math.pow(2, bandQ.q10) && cap <= pred * Math.pow(2, bandQ.q90),
     };
   };
-  let looA = 0;
-  let looB = 0;
+  const acc = { bl25: 0, bl10: 0, al25: 0, al10: 0, bw25: 0, bw10: 0, aw25: 0, aw10: 0 };
   peers.forEach((_, i) => {
-    const fit = fitSubset(peers, all.filter((j) => j !== i), model, growthWeight, false);
+    const fit = fitSubset(peers, all.filter((j) => j !== i), model, growthWeight, rescale, sizeOn);
     const c = cover(fit, i);
-    if (c.i2575) looA++;
-    if (c.i1090) looB++;
+    if (c.b2575) acc.bl25++;
+    if (c.b1090) acc.bl10++;
+    if (c.a2575) acc.al25++;
+    if (c.a1090) acc.al10++;
   });
   const ordered = peers
     .map((peer, i) => ({ i, at: peer.p.listed_at ?? '9999-12-31' }))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i));
   const split = Math.floor((peers.length * 3) / 5);
-  const wfFit = fitSubset(peers, ordered.slice(0, split).map((o) => o.i), model, growthWeight, false);
-  let wfA = 0;
-  let wfB = 0;
+  const wfFit = fitSubset(peers, ordered.slice(0, split).map((o) => o.i), model, growthWeight, rescale, sizeOn);
   let wfN = 0;
   for (const o of ordered.slice(split)) {
     const c = cover(wfFit, o.i);
-    if (c.i2575) wfA++;
-    if (c.i1090) wfB++;
+    if (c.b2575) acc.bw25++;
+    if (c.b1090) acc.bw10++;
+    if (c.a2575) acc.aw25++;
+    if (c.a1090) acc.aw10++;
     wfN++;
   }
   return {
-    loo_p2575: round4(looA / peers.length),
-    loo_p1090: round4(looB / peers.length),
-    wf_p2575: round4(wfA / wfN),
-    wf_p1090: round4(wfB / wfN),
+    loo_p2575_before: round4(acc.bl25 / peers.length),
+    loo_p1090_before: round4(acc.bl10 / peers.length),
+    wf_p2575_before: round4(acc.bw25 / wfN),
+    wf_p1090_before: round4(acc.bw10 / wfN),
+    loo_p2575: round4(acc.al25 / peers.length),
+    loo_p1090: round4(acc.al10 / peers.length),
+    wf_p2575: round4(acc.aw25 / wfN),
+    wf_p1090: round4(acc.aw10 / wfN),
     n: peers.length,
   };
 }
@@ -1458,6 +1564,7 @@ export interface BoardRow {
     category_median: number | null;
     growth_pct: number | null;
     growth_multiplier: number;
+    size_power: number;
     scale: number;
     odds_cohort: string;
     odds_n: number;
@@ -1564,6 +1671,7 @@ export function buildBoard(
       category_median: s.est.category_median,
       growth_pct: s.est.growth_pct,
       growth_multiplier: s.est.growth_multiplier,
+      size_power: s.est.size_power,
       scale: fit.scale,
       odds_cohort: s.est.odds_cohort,
       odds_n: s.est.odds_n,
@@ -1678,7 +1786,15 @@ export interface RadarData {
   odds_terms: OddsTerm[];
   odds_table: OddsCell[];
   range_check: RangeCheck;
-  bootstrap: { n: number; seed: number; median_mean: number; median_se: number; cat_spread: number };
+  bootstrap: {
+    n: number;
+    seed: number;
+    median_mean: number;
+    median_se: number;
+    cat_spread: number;
+    size_beta_med: number;
+    size_beta_se: number;
+  };
   board_checksum: number;
   stats: {
     protocols: number;
@@ -1714,7 +1830,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const odds = buildOddsTable(snapshot, model);
   const oddsValidation = validateOdds(snapshot, model);
   const oddsTerms = validateOddsTerms(snapshot, model);
-  const ranges = rangeCheck(peers, fit.growth_weight, model);
+  const ranges = rangeCheck(peers, fit.growth_weight, fit.rescale_on, fit.size_on, { q10: fit.band_q10, q25: fit.band_q25, q75: fit.band_q75, q90: fit.band_q90 }, model);
 
   // Candidate set first, so the bootstrap can re-rank the same rows the board prints.
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
@@ -1725,7 +1841,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   }
   for (const p of snapshot.protocols) if (!candSet.has(p.slug) && isCandidate(p)) candSet.set(p.slug, p);
   const candidates = [...candSet.values()];
-  const boot = bootstrapRanks(snapshot, peers, candidates, odds, fit.growth_weight, model);
+  const boot = bootstrapRanks(snapshot, peers, candidates, odds, fit.growth_weight, fit.size_on, model);
 
   const { board } = buildBoard(snapshot, fit, odds, peers, model, boot.rank_ranges);
   const peerList = peerRows(peers);
@@ -1734,7 +1850,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     as_of: snapshot.as_of,
     source: snapshot.source,
     floor_usd: snapshot.floor_usd,
-    model: { ...model, growth_weight: fit.growth_weight, scale: fit.scale },
+    model: { ...model, growth_weight: fit.growth_weight, scale: fit.scale, size_on: fit.size_on, size_beta: fit.size_beta },
     model_version: MODEL_VERSION,
     lanes,
     validation: {
@@ -1751,7 +1867,15 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       .map((c) => ({ cohort: c.cohort, tokened: c.tokened, n: c.n, share: c.share }))
       .sort((a, b) => (a.cohort < b.cohort ? -1 : 1)),
     range_check: ranges,
-    bootstrap: { n: boot.n, seed: boot.seed, median_mean: boot.median_mean, median_se: boot.median_se, cat_spread: boot.cat_spread },
+    bootstrap: {
+      n: boot.n,
+      seed: boot.seed,
+      median_mean: boot.median_mean,
+      median_se: boot.median_se,
+      cat_spread: boot.cat_spread,
+      size_beta_med: boot.size_beta_med,
+      size_beta_se: boot.size_beta_se,
+    },
     board_checksum: fnv1a(JSON.stringify(board)),
     stats: {
       protocols: snapshot.protocols.length,

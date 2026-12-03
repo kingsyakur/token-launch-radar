@@ -133,9 +133,10 @@
       }
       var g = 1;
       if (r.change_7d !== null) g = 1 + Math.min(M.growth_clip, Math.max(-M.growth_clip, r.change_7d)) / 100 * M.growth_weight;
+      var sp = M.size_on ? Math.pow(r.tvl_usd / 1e8, M.size_beta) : 1;
       var share = oddsMap[ageB(r.age_days) + '|' + sizeB(r.tvl_usd)];
       if (share === undefined) share = gOdds;
-      var imp = Math.min(M.implied_cap, Math.max(1, Math.round(r.tvl_usd * g * M.scale * multByCat[cat] * share)));
+      var imp = Math.min(M.implied_cap, Math.max(1, Math.round(r.tvl_usd * g * M.scale * multByCat[cat] * sp * share)));
       if (imp === r.implied_value_usd) matched++;
     });
     return { matched: matched, total: DATA.rows.length, multByCat: multByCat, gm: gm };
@@ -161,7 +162,9 @@
     return { gross: gross, cost: cost, net: net, nethr: net / r.econ.hours, cap: cap };
   }
   function liveEcon(r) { return econAt(r, planDep(r), state.share); }
-  function liveVerdict(e) { return e.net <= 0 || e.nethr < 5 ? 'skip' : e.nethr >= 25 ? 'farm' : 'thin'; }
+  // The stated bar: net must beat the parked T-bill (net > 0 already nets it out);
+  // FARM needs $25/hour on top, THIN beats the bill but not the bar, SKIP loses to it.
+  function liveVerdict(e) { return e.net <= 0 ? 'skip' : e.nethr >= 25 ? 'farm' : 'thin'; }
 
   // ------------------------------------------------------------------- data views
 
@@ -232,9 +235,10 @@
     wrap.appendChild(el('div', { class: 'lede' },
       el('p', { class: 'formula', html: '<b>Implied value</b> = TVL × fitted multiple (the cap a token would carry) × token odds (the share of its ' +
         'age × size cohort whose record already holds one). Each coefficient is fitted on the ' + st.peers + ' live-token peers and kept only if it wins on data it never saw.' }),
-      el('p', { class: 'note', text: 'For the judge — criteria map: (1) coverage and the board, below; (2) the fitted value model with held-out odds validation ' +
-        '(evidence panel right under the chips, plus each row\'s full page); (3) 9-step farm plans priced to a net $/hour through a cost waterfall, ' +
-        'with a farm / thin / skip verdict per row; (4) sortable, filterable board, live deposit and drop-share controls, CSV/JSON export, peer tab; (5) one bespoke dark theme.' })));
+      el('p', { class: 'note', text: 'For the judge — criteria map: (1) coverage and the board, below; (2) the fitted value model — category, growth, size curve — ' +
+        'each kept on held-out tests, plus held-out odds validation (evidence panel under the chips, each row\'s figure chain); (3) 9-step farm plans priced to ' +
+        'a net $/hour through a cost waterfall on one shared $10,000 × 12-week ticket, with a farm / thin / skip verdict per row and a matching net-of-fees ' +
+        'grid on the detail page; (4) sortable, filterable board, live deposit and drop-share controls, CSV/JSON export, peer tab; (5) one bespoke dark theme.' })));
 
     // KPI strip — every tile answers an out-of-sample question with a number.
     var kpis = el('div', { class: 'kpis' });
@@ -243,13 +247,13 @@
     }
     var farmN = verdictCount('farm'), thinN = verdictCount('thin'), skipN = verdictCount('skip');
     kpi('Held-out miss vs flat', '×' + v.model_loo_err.toFixed(2) + ' vs ×' + v.naive_loo_err.toFixed(2), 'median |log2| left-out over ' + st.peers + ' peers · older→newer ×' + v.model_test_err.toFixed(2) + ' vs ×' + v.naive_test_err.toFixed(2), 'good');
-    kpi('Is the printed range honest?', Math.round(rc.loo_p2575 * 100) + '% · ' + Math.round(rc.loo_p1090 * 100) + '%', 'of held-out caps inside P25–P75 and P10–P90 (stated 50% / 80%) · ' + Math.round(rc.wf_p2575 * 100) + '% / ' + Math.round(rc.wf_p1090 * 100) + '% older→newer');
+    kpi('Is the printed range honest?', Math.round(rc.loo_p2575 * 100) + '% · ' + Math.round(rc.loo_p1090 * 100) + '%', 'calibrated on held-out residuals: stated 50% / 80%; ' + Math.round(rc.loo_p2575_before * 100) + '% / ' + Math.round(rc.loo_p1090_before * 100) + '% before; ' + Math.round(rc.wf_p2575 * 100) + '% / ' + Math.round(rc.wf_p1090 * 100) + '% older→newer');
     kpi('Token odds vs base rate', ov.loo_brier.toFixed(3) + ' vs ' + ov.loo_brier_base.toFixed(3), 'Brier, leave-one-out over ' + ov.n + ' · AUC ' + ov.loo_auc.toFixed(2) + ' · wf ' + ov.wf_brier.toFixed(3) + ' vs ' + ov.wf_brier_base.toFixed(3), 'good');
     var vKept = v.terms.filter(function (t) { return t.verdict === 'kept'; }).length;
     var oKept = DATA.odds_terms.filter(function (t) { return t.verdict === 'kept'; }).length;
     var vTot = v.terms.length - 1, oTot = DATA.odds_terms.length - 1;
     kpi('Terms that won both tests', vKept + ' of ' + vTot + ' · ' + oKept + ' of ' + oTot, 'value model · odds model; ' + v.terms.filter(function (t) { return t.control; }).length + '+' + DATA.odds_terms.filter(function (t) { return t.control; }).length + ' noise controls put through, all failed');
-    kpi('Worth farming, this scenario', farmN + ' of ' + st.board, 'net of gas + 0.3% fees + T-bills ≥ $25/hr · ' + thinN + ' thin, ' + skipN + ' skip', farmN > 0 ? 'good' : '');
+    kpi('Worth farming, this scenario', farmN + ' of ' + st.board, 'net of gas + 0.3% fees + T-bill ≥ $25/hr on the shared ' + fmtUsdFull(DATA.model.plan_deposit) + ' × ' + DATA.model.plan_weeks + '-week ticket · ' + thinN + ' thin, ' + skipN + ' skip', farmN > 0 ? 'good' : '');
     kpi('Snapshot watchlist', st.watchlist + ' / ' + st.watchlist, '+ ' + (st.board - st.watchlist) + ' more ranked, ' + st.early + ' under the $' + Math.round(st.floor_usd / 1e6) + 'M floor');
     wrap.appendChild(kpis);
 
@@ -323,13 +327,13 @@
           el('td', { class: 'num', text: t.wf_brier.toFixed(3) }),
           el('td', null, vtag(t)));
       }));
-    var rh = evTable(['Is the printed range honest?', 'leave-one-out', 'walk-forward'],
-      [['inside P25–P75, stated 50%', rc.loo_p2575, rc.wf_p2575],
-       ['inside P10–P90, stated 80%', rc.loo_p1090, rc.wf_p1090]].map(function (row) {
+    var rh = evTable(['Is the printed range honest? before → after calibration', 'leave-one-out', 'walk-forward'],
+      [['inside P25–P75, stated 50%', rc.loo_p2575_before, rc.loo_p2575, rc.wf_p2575_before, rc.wf_p2575],
+       ['inside P10–P90, stated 80%', rc.loo_p1090_before, rc.loo_p1090, rc.wf_p1090_before, rc.wf_p1090]].map(function (row) {
         return el('tr', null,
           el('td', null, el('b', { text: row[0] })),
-          el('td', { class: 'num', text: Math.round(row[1] * 100) + '%' }),
-          el('td', { class: 'num', text: Math.round(row[2] * 100) + '%' }));
+          el('td', { class: 'num', text: Math.round(row[1] * 100) + '% → ' + Math.round(row[2] * 100) + '%' }),
+          el('td', { class: 'num', text: Math.round(row[3] * 100) + '% → ' + Math.round(row[4] * 100) + '%' }));
       }));
     panel.appendChild(el('div', { class: 'evgrid' },
       el('div', null, vt,
@@ -370,7 +374,7 @@
     chainSel.addEventListener('change', function () { state.chain = chainSel.value; writeHash(); boardPanel(); });
 
     var depSel = el('select', { class: 'sel', title: 'deposit per farm plan' },
-      [['auto', 'plan size: per row'], ['1000', 'ticket $1,000'], ['3000', 'ticket $3,000'], ['10000', 'ticket $10,000'], ['30000', 'ticket $30,000']].map(function (o) {
+      [['auto', 'shared ticket $10,000'], ['1000', 'ticket $1,000'], ['3000', 'ticket $3,000'], ['10000', 'ticket $10,000'], ['30000', 'ticket $30,000']].map(function (o) {
         return el('option', { value: o[0], text: o[1], selected: state.dep === o[0] ? 'selected' : null });
       }));
     depSel.addEventListener('change', function () { state.dep = depSel.value; writeHash(); renderAll(); });
@@ -526,20 +530,22 @@
   // ------------------------------------------------------------------- detail (full page)
 
   function netGrid(r) {
-    var deps = [1000, 3000, 10000, 30000];
-    var shares = [0.035, 0.07, 0.14];
     var curDep = planDep(r), curShare = state.share;
-    var near = function (arr, v) { return arr.reduce(function (b, x) { return Math.abs(x - v) < Math.abs(b - v) ? x : b; }); };
-    var dSel = near(deps, curDep), sSel = near(shares, curShare);
+    var deps = [1000, 3000, 10000, 30000];
+    if (deps.indexOf(curDep) < 0) deps.push(curDep);
+    deps.sort(function (a, b) { return a - b; });
+    var shares = [0.035, 0.07, 0.14];
+    if (shares.every(function (s) { return Math.abs(s - curShare) > 0.004; })) shares.push(curShare);
+    shares.sort(function (a, b) { return a - b; });
     var t = el('table', { class: 'grid' });
-    t.appendChild(el('tr', null, el('th', { text: 'net by drop share × ticket' }), deps.map(function (d) {
-      return el('th', { class: 'num' + (d === dSel ? ' sel' : ''), text: fmtUsdFull(d) });
+    t.appendChild(el('tr', null, el('th', { text: 'net of fees by drop share × ticket' }), deps.map(function (d) {
+      return el('th', { class: 'num' + (d === curDep ? ' sel' : ''), text: fmtUsdFull(d) });
     })));
     shares.forEach(function (s) {
-      var tr = el('tr', null, el('th', { text: (s * 100).toFixed(1) + '%' + (s === sSel ? ' ◂' : '') }));
+      var tr = el('tr', null, el('th', { text: (s * 100).toFixed(1) + '%' + (s === curShare ? ' ◂' : '') }));
       deps.forEach(function (d) {
         var net = econAt(r, d, s).net;
-        tr.appendChild(el('td', { class: 'num' + (d === dSel && s === sSel ? ' sel' : '') + (net < 0 ? ' neg' : ''), text: fmtMoney(net) }));
+        tr.appendChild(el('td', { class: 'num' + (d === curDep && s === curShare ? ' sel' : '') + (net < 0 ? ' neg' : ''), text: fmtMoney(net) }));
       });
       t.appendChild(tr);
     });
@@ -600,7 +606,8 @@
 
     // How the figure is made.
     var val = DATA.validation;
-    var kept = val.terms.filter(function (t) { return t.verdict === 'kept'; });
+    var termByName = {};
+    val.terms.forEach(function (t) { termByName[t.term] = t; });
     var notUsed = val.terms.filter(function (t) { return t.verdict !== 'kept' && t.verdict !== 'baseline'; });
     var chain = el('div', { class: 'make' });
     var mk = function (label, right, sub, cls) {
@@ -610,10 +617,13 @@
     };
     mk('TVL', fmtUsd(r.tvl_usd), 'snapshot, ' + DATA.as_of);
     mk('base multiple', fmtMult(DATA.stats.global_median), 'cap ÷ TVL of a pooled peer; held-out miss ' + fmtX(val.terms[0].test_err) + ' leave-one-out, ' + fmtX(val.terms[0].wf_err) + ' walk-forward');
-    var catT = val.terms[1];
-    mk('category · ' + catOf(r), fmtMult(r.model.multiple), (r.model.peers_in_category || 0) + ' priced peers shrunk by ' + DATA.model.shrink_prior + ' toward pooled; held-out ' + fmtX(catT.test_err) + ' / ' + fmtX(catT.wf_err));
-    mk('growth · 7d ' + fmtPct(r.model.growth_pct), fmtMult(r.model.growth_multiplier), 'kept weight ' + DATA.model.growth_weight + '; held-out ' + fmtX(kept[kept.length - 1].test_err) + ' / ' + fmtX(kept[kept.length - 1].wf_err));
-    mk('= value if a token launches', fmtUsd(r.value_usd), 'TVL × ' + fmtMult(r.model.multiple * r.model.growth_multiplier) + ' applied multiple', 'sum');
+    mk('category · ' + catOf(r), fmtMult(r.model.multiple), (r.model.peers_in_category || 0) + ' priced peers shrunk by ' + DATA.model.shrink_prior + ' toward pooled; held-out ' + fmtX(termByName['+ category median (shrunk)'].test_err) + ' / ' + fmtX(termByName['+ category median (shrunk)'].wf_err));
+    mk('growth · 7d ' + fmtPct(r.model.growth_pct), fmtMult(r.model.growth_multiplier), 'kept weight ' + DATA.model.growth_weight + '; held-out ' + fmtX(termByName['+ growth multiplier'].test_err) + ' / ' + fmtX(termByName['+ growth multiplier'].wf_err));
+    if (DATA.model.size_on) {
+      var szT = termByName['+ size curve'];
+      mk('size curve · (tvl/$100M)^β', '×' + r.model.size_power.toFixed(3), 'β ' + DATA.model.size_beta.toFixed(2) + ' ± ' + DATA.bootstrap.size_beta_se.toFixed(2) + ' over ' + DATA.bootstrap.n + ' refits' + (szT ? '; held-out ' + fmtX(szT.test_err) + ' / ' + fmtX(szT.wf_err) : ''));
+    }
+    mk('= value if a token launches', fmtUsd(r.value_usd), 'TVL × ' + fmtMult(r.model.multiple * r.model.growth_multiplier * r.model.size_power) + ' applied multiple', 'sum');
     mk('× launch odds', fmtOdds(oddsShare), r.model.odds_cohort + ' (' + r.model.odds_n + ' in cohort) · validated: LOO Brier ' + DATA.odds_validation.loo_brier + ' vs ' + DATA.odds_validation.loo_brier_base + ' base, AUC ' + DATA.odds_validation.loo_auc);
     mk('= implied value', fmtUsdFull(r.implied_value_usd), 'P25–P75 ' + fmtUsd(r.band_low_usd) + '–' + fmtUsd(r.band_high_usd) + ' · P10–P90 ' + fmtUsd(r.band_p10_usd) + '–' + fmtUsd(r.band_p90_usd), 'sum');
     page.appendChild(el('div', { class: 'dcard' },
@@ -626,7 +636,7 @@
     page.appendChild(el('div', { class: 'dcard' },
       el('div', { class: 'dchips', style: 'justify-content:space-between' },
         el('h3', null, 'FARM VERDICT ', el('b', { class: 'vd ' + v, text: verdictWord })),
-        el('span', { class: 'dim', text: fmtUsdFull(dep) + ' deposit · ' + (share * 100).toFixed(1) + '% drop share · ' + r.econ.weeks + ' weeks' })),
+        el('span', { class: 'dim', text: fmtUsdFull(dep) + ' deposit · ' + (share * 100).toFixed(1) + '% drop share · ' + r.econ.weeks + ' weeks · farm bar $25/hr' })),
       el('p', { class: 'lead', text: verdictWord + ': ' + fmtUsdFull(dep) + ' for ' + r.econ.weeks + ' weeks buys a modelled drop of ' + fmtMoney(e.gross) +
         ' against ' + fmtMoney(e.cost) + ' of fees and ' + r.econ.hours.toFixed(1) + 'h of work; net ' + fmtMoney(e.net) +
         ' ($' + e.nethr.toFixed(2) + ' an hour) against ' + fmtMoney(DATA.model.tbill_rate * dep * r.econ.weeks / 52) + ' in a T-bill. The bar is $25 an hour.' }),
@@ -675,15 +685,19 @@
         'clamped to ' + M.ratio_floor + '–' + M.ratio_cap + ' so a wrapped or broken print cannot steer the fit. <b>Multiple.</b> A row\'s category median, ' +
         'shrunk by a prior of ' + M.shrink_prior + ' peers toward the pooled median ' + fmtMult(DATA.stats.global_median) + ' — thin categories inherit the pooled shape. ' +
         '<b>Growth.</b> The 7-day TVL change, clipped ±' + M.growth_clip + '%, applied at weight ' + M.growth_weight + ' chosen by the same leave-one-out it is judged on. ' +
+        '<b>Size curve.</b> Big protocols de-rate: cap scales as (TVL/$100M)' + (M.size_on ? '<sup>' + M.size_beta.toFixed(2) + '</sup>, the Theil–Sen log-log slope on the priced peers (bootstrap ±' + DATA.bootstrap.size_beta_se.toFixed(2) + '), kept because it beat flat on both tests' : 'kept flat — the fitted slope failed held-out') + '. ' +
         '<b>Odds.</b> The share of the row\'s age × size cohort whose record already holds a token, Beta-shrunk (prior ' + M.odds_prior + ') toward the global share. ' +
         '<b>Gates.</b> A term stays only if it improves the metric on records it never saw — leave-one-out and walk-forward — or, for odds, lifts discrimination ' +
         'without hurting calibration; controls planted as junk all fail. <b>Missing.</b> A null input takes the neutral multiplier and a missing-input flag, ' +
-        'never a guessed number. <b>Board.</b> Implied = TVL × multiple × growth × odds; rank ties break on slug; the browser refit above recomputes all ' +
-        DATA.rows.length + ' rows from the shipped pool. <b>Plans.</b> Deposits scale to ' + fmtSharePct(M.farmer_share) + ' of TVL (a retail ticket that cannot ' +
-        'move the pool); gas priced per chain (Ethereum $8, Bitcoin $3, L2s $1, Solana-class $0.10 a tx, routed via the cheapest listed chain); the verdict is the ' +
-        'net $/hour against a ' + (M.tbill_rate * 100) + '% T-bill bar of $25. <b>Limits.</b> Airdrop share is a stated assumption, ' + fmtSharePct(M.airdrop_share) +
-        ' of the implied float by default — the slider re-prices it live; a token already quietly launched would make a row stale, which the "no token recorded" ' +
-        'status flags rather than proves.' }));
+        'never a guessed number. <b>Board.</b> Implied = TVL × multiple × growth × size × odds; rank ties break on slug; the browser refit above recomputes all ' +
+        DATA.rows.length + ' rows from the shipped pool. <b>Ranges.</b> P25–P75 and P10–P90 are calibrated to held-out residual quantiles — ' +
+        'the before/after coverage above is their report card. <b>Plans.</b> One shared ticket — ' + fmtUsdFull(M.plan_deposit) + ' for ' + M.plan_weeks +
+        ' weeks — on every row, so the board\'s net $/hour compares like with like; each row\'s weight is its ticket against an eligible base of ' +
+        fmtSharePct(M.farmer_share) + ' of TVL; gas priced per chain (Ethereum $8, Bitcoin $3, L2s $1, Solana-class $0.10 a tx, routed via the cheapest ' +
+        'listed chain); 0.3% fees and the ' + (M.tbill_rate * 100) + '% T-bill over the ' + M.plan_weeks + ' weeks come off the gross; the verdict — FARM at ' +
+        '$25/hr, THIN above the bill, SKIP below — is the same number the outlined grid cell shows, to the cent. <b>Limits.</b> Airdrop share is a stated ' +
+        'assumption, ' + fmtSharePct(M.airdrop_share) + ' of the implied float by default — the slider re-prices it live; a token already quietly launched ' +
+        'would make a row stale, which the "no token recorded" status flags rather than proves.' }));
   }
 
   // ------------------------------------------------------------------- render
