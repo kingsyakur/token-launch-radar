@@ -116,6 +116,8 @@ process.stdout.write(
     `token-radar: ${v.protocol}\n` +
     `token-radar: held-out LOO ${v.naive_loo_err} naive → ${v.model_loo_err} model; walk-forward ${v.naive_test_err} → ${v.model_test_err}; ` +
     `kept [${kept.join(', ')}], rejected [${dropped.join(', ')}]\n` +
+    `token-radar: odds LOO Brier ${radar.odds_validation.loo_brier} vs ${radar.odds_validation.loo_brier_base} base (AUC ${radar.odds_validation.loo_auc}); ` +
+    `WF Brier ${radar.odds_validation.wf_brier} vs ${radar.odds_validation.wf_brier_base} (AUC ${radar.odds_validation.wf_auc}) — odds term ${radar.odds_validation.kept ? 'kept' : 'rejected'}\n` +
     `token-radar: top of board — ${top}\n` +
     `token-radar: wrote board.json, data.js, dashboard/ (${page.length} files), screenshots/ (${shots.length}) and dossier.json under ${outDir}\n`,
 );

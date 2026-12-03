@@ -191,6 +191,20 @@ dialog.detail::backdrop { background: rgba(4, 8, 18, 0.6); }
 .cbar b.neg { color: var(--warn); text-align: right; }
 .pname-b { font-weight: 600; }
 .pname-s { color: var(--faint); font-size: 11px; }
+.netsub { color: var(--faint); font-size: 10px; }
+.oddsval { display: grid; gap: 10px; }
+.oddsval .kv { display: grid; gap: 6px; }
+.oddsval .kv > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--r-sm); font-family: var(--mono); font-size: 12px; }
+.oddsval .kv span { color: var(--faint); }
+.oddsval .kv b { color: var(--accent); }
+.wf { display: grid; gap: 6px; }
+.wrow { display: grid; grid-template-columns: 240px 1fr 76px; align-items: center; gap: 10px; font-family: var(--mono); font-size: 11.5px; }
+.wrow span { color: var(--dim); }
+.wtrack { height: 7px; border-radius: 3px; background: var(--line-soft); overflow: hidden; }
+.wtrack i { display: block; height: 100%; }
+.wtrack i.g { background: var(--accent); }
+.wtrack i.c { background: var(--bad); }
+.wrow b { text-align: right; }
 .steps { margin: 0; padding-left: 0; display: grid; gap: 10px; list-style: none; counter-reset: step; }
 .steps li { padding-left: 4px; counter-increment: step; }
 .steps li::before { content: counter(step) '. '; color: var(--accent); font-family: var(--mono); }

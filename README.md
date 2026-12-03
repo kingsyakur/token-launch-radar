@@ -6,12 +6,16 @@
 
 A token launch radar for make.fun's "Build the best token launch radar" bounty.
 `main.ts` (Node 22, standard library only) reads a sealed DefiLlama snapshot of
-758 protocols and ranks every protocol that records no token by an implied value:
-a circulating market-cap analogue conditional on launch, calibrated on the
-snapshot's own live-token peers. The emitted dashboard shows the ranked board, a
-per-protocol model breakdown with a sensitivity band and evidence confidence, the
-steps to farm each one, and a live-token peer context view — all offline, no
-framework, no network.
+758 protocols and ranks every protocol that records no token by implied expected
+value: a circulating market-cap analogue calibrated on the snapshot's own
+live-token peers, times the launch odds the peers' record gives a protocol of
+that age and size. Every model term is kept only if it beats a leave-one-out /
+walk-forward test on data the fit never saw, and the odds model itself is
+validated the same way (held-out Brier vs base rate, AUC, reliability buckets).
+The emitted dashboard shows the ranked board sortable by net $/hour, a
+per-protocol breakdown with cost waterfall and sensitivity band, a nine-step
+costed farm plan with a farm/thin/skip verdict per row, and a live-token peer
+context view — all offline, no framework, no network.
 
 ## Run it
 

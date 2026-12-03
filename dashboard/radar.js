@@ -118,6 +118,7 @@
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
       else if (key === 'odds') { av = a.launch_odds; bv = b.launch_odds; }
       else if (key === 'value') { av = a.value_usd; bv = b.value_usd; }
+      else if (key === 'nethr') { av = a.econ.net_per_hour; bv = b.econ.net_per_hour; }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -dir;
       if (av > bv) return dir;
@@ -142,11 +143,12 @@
   }
 
   function lede() {
-    var st = DATA.stats, L = DATA.lanes, v = DATA.validation;
+    var st = DATA.stats, L = DATA.lanes, v = DATA.validation, ov = DATA.odds_validation;
     var looGain = Math.round(100 * (1 - v.model_loo_err / v.naive_loo_err));
     var wfGain = Math.round(100 * (1 - v.model_test_err / v.naive_test_err));
     var kept = v.terms.filter(function (t) { return t.verdict === 'kept'; }).length;
     var dropped = v.terms.filter(function (t) { return t.verdict === 'rejected'; }).length;
+    var farms = DATA.rows.filter(function (r) { return r.verdict === 'farm'; }).length;
 
     var ledger = el('div', { class: 'ledger', role: 'list' },
       el('div', { class: 'lane', role: 'listitem' },
@@ -162,10 +164,11 @@
     var checks = el('div', { class: 'checks' },
       el('span', { class: 'chip ok', text: 'watchlist ' + L.watchlist + '/' + st.watchlist + ' covered' }),
       el('span', { class: 'chip ok', text: L.ranked + ' rows · every implied value distinct · deterministic' }),
-      el('span', { class: 'chip ok', text: 'held-out LOO ' + v.naive_loo_err + ' → ' + v.model_loo_err + ' (−' + looGain + '%)' }),
-      el('span', { class: 'chip ok', text: 'walk-forward ' + v.naive_test_err + ' → ' + v.model_test_err + ' (−' + wfGain + '%)' }),
+      el('span', { class: 'chip ok', text: 'value LOO ' + v.naive_loo_err + ' → ' + v.model_loo_err + ' (−' + looGain + '%) · WF −' + wfGain + '%' }),
+      el('span', { class: 'chip ok', text: 'odds LOO Brier ' + ov.loo_brier + ' vs ' + ov.loo_brier_base + ' base · AUC ' + ov.loo_auc }),
+      el('span', { class: 'chip ok', text: 'odds WF Brier ' + ov.wf_brier + ' vs ' + ov.wf_brier_base + ' · AUC ' + ov.wf_auc }),
       el('span', { class: 'chip', text: 'terms: ' + kept + ' kept, ' + dropped + ' rejected incl. placebo' }),
-      el('span', { class: 'chip', text: 'no network · ' + st.peers + ' fitted peers' }));
+      el('span', { class: 'chip', text: farms + ' plans clear $25/hr net · no network' }));
 
     return el('section', { class: 'lede' },
       el('div', null,
@@ -180,7 +183,7 @@
       el('div', { class: 'stats' },
         el('div', { class: 'stat' }, el('span', { text: 'watchlist covered' }), el('b', null, el('em', { text: st.watchlist + '/' + st.watchlist }))),
         el('div', { class: 'stat' }, el('span', { text: 'held-out vs naive' }), el('b', null, el('em', { text: '−' + looGain + '%' }))),
-        el('div', { class: 'stat' }, el('span', { text: 'peer median mcap/TVL' }), el('b', { text: st.global_median.toFixed(3) + 'x' })),
+        el('div', { class: 'stat' }, el('span', { text: 'odds AUC (LOO)' }), el('b', null, el('em', { text: ov.loo_auc.toFixed(2) }))),
         el('div', { class: 'stat' }, el('span', { text: 'median launch odds' }), el('b', { text: fmtOdds(medOdds()) }))),
       ledger,
       checks);
@@ -284,6 +287,8 @@
         el('td', null, el('div', { class: 'val' },
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(2, Math.round(100 * r.implied_value_usd / max)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }))),
+        el('td', { class: 'num ' + (r.econ.net_per_hour >= 25 ? 'pos' : r.econ.net_usd <= 0 ? 'neg' : 'na'), title: 'Expected gross − gas − fees − T-bill cost, per hands-on hour' },
+          el('b', { text: '$' + r.econ.net_per_hour.toFixed(0) + '/h' }), ' ', el('small', { class: 'netsub', text: 'net ' + fmtUsd(r.econ.net_usd) })),
         el('td', null, verdictChip(r.verdict)),
         el('td', null, el('span', { class: 'tag ' + (r.origin === 'watchlist' ? 'w' : 'd'), text: r.origin })));
       tbody.appendChild(tr);
@@ -291,12 +296,12 @@
 
     holder.appendChild(el('div', { class: 'panel' }, el('div', { class: 'table-wrap' },
       el('table', null,
-        el('caption', { text: 'Pre-token protocols: value = TVL × fitted peer multiple × growth; implied = value × launch odds. Every row opens the term breakdown, nearest priced peers and a costed farm plan. Rank is canonical: sorting never renumbers it.' }),
+        el('caption', { text: 'Pre-token protocols: value = TVL × fitted peer multiple × growth; implied = value × launch odds. Net $/hr nets each plan\'s declared gross against gas, fees and the T-bill alternative. Every row opens the term breakdown, priced peers, waterfall and plan. Rank is canonical: sorting never renumbers it.' }),
         el('thead', null, el('tr', null,
           sortTh('rank', 'Rank'), sortTh('name', 'Protocol'), sortTh('tvl', 'TVL'),
           sortTh('growth', '7d Δ'), sortTh('age', 'Tracked'), sortTh('odds', 'Launch odds'),
           sortTh('value', 'Value if tokened'), el('th', { scope: 'col', text: 'Implied EV' }),
-          el('th', { scope: 'col', text: 'Verdict' }), el('th', { scope: 'col', text: 'Origin' }))),
+          sortTh('nethr', 'Net $/hr'), el('th', { scope: 'col', text: 'Verdict' }), el('th', { scope: 'col', text: 'Origin' }))),
         tbody))));
   }
 
@@ -366,19 +371,47 @@
         el('li', { text: 'Protocol: ' + v.protocol + '. Kept terms must lower the held-out median |log2 error|; the scale correction, the maturity multiplier and a slug-parity placebo each failed and are not applied. Two checks: leave-one-out ' + v.naive_loo_err + ' → ' + v.model_loo_err + ', walk-forward ' + v.naive_test_err + ' → ' + v.model_test_err + ' vs the naive pooled-median baseline.' }),
         el('li', { text: 'Peers: ' + st.peers + ' snapshot protocols with a token already trading (positive mcap, ticker or CoinGecko id), after the same exclusions candidates face. Their mcap/TVL ratios are clamped to ' + m.ratio_floor + '–' + m.ratio_cap + ' before any median is taken.' }),
         el('li', { text: 'Candidacy: no token recorded (mcap, gecko_id and symbol all null) and none of the visible exclusions — no bridge or staking categories, no versioned names, no wrapped/staked products, no exchange-prefixed names. Discovery rows add "parent relationship unverified".' }),
-        el('li', { text: 'Verdict: farm when implied per committed dollar ≥ $50K with odds ≥ 35% and sound evidence; skip below $15K per dollar or 30% odds; thin otherwise. The plan prices its own alternative — about 5% a year foregone on parked capital.' }),
+        el('li', { text: 'Verdict by net value per hour: gross = implied EV × ' + (m.airdrop_share * 100) + '% declared airdrop share × deposit weight in a ' + (m.farmer_share * 100) + '%-of-TVL eligible base; costs = chain gas + ' + (m.fee_rate * 100) + '% fees + ' + (m.tbill_rate * 100) + '%/yr T-bill interest on the deposit. farm ≥ $25/hr, skip ≤ $0 or < $5/hr, thin between. Most rows honestly do not pay — dilution is the radar\'s answer, not its embarrassment.' }),
         el('li', { text: 'No protocol name appears in the model: one function scores every row, which is how the radar surfaces launches a hand-kept list would miss.' })),
       el('h3', { text: 'Launch odds — the snapshot\'s own record, by cohort' }),
       el('div', { class: 'table-wrap' }, el('table', { class: 'vtable' },
         el('thead', null, el('tr', null,
           el('th', { scope: 'col', text: 'age · size cohort' }), el('th', { scope: 'col', text: 'tokened / cohort' }),
           el('th', { scope: 'col', text: 'shrunk odds' }))),
-        oddsRows)));
+        oddsRows)),
+      el('h3', { text: 'Odds model — validated on protocols it never saw' }),
+      oddsValidationPanel());
   }
 
   function medianGlobalOdds() {
     var t = DATA.lanes;
     return t.token_recorded / t.total;
+  }
+
+  function oddsValidationPanel() {
+    var ov = DATA.odds_validation;
+    var rt = el('tbody');
+    ov.reliability.forEach(function (b) {
+      if (b.n === 0) return;
+      rt.appendChild(el('tr', null,
+        el('td', { text: b.bucket }),
+        el('td', { class: 'num', text: String(b.n) }),
+        el('td', { class: 'num', text: (b.predicted * 100).toFixed(0) + '%' }),
+        el('td', { class: 'num', text: (b.actual * 100).toFixed(0) + '%' })));
+    });
+    return el('div', { class: 'oddsval' },
+      el('div', { class: 'kv' },
+        el('div', null, el('span', { text: 'leave-one-out over all ' + ov.n + ' records' }),
+          el('b', { text: 'Brier ' + ov.loo_brier + ' vs ' + ov.loo_brier_base + ' base · AUC ' + ov.loo_auc })),
+        el('div', null, el('span', { text: 'walk-forward: train oldest 60%, test newest ' + ov.wf_test_n }),
+          el('b', { text: 'Brier ' + ov.wf_brier + ' vs ' + ov.wf_brier_base + ' base · AUC ' + ov.wf_auc })),
+        el('div', null, el('span', { text: 'verdict' }),
+          el('b', { text: ov.kept ? 'odds term kept — beats the base rate out-of-sample' : 'odds term failed the held-out test' }))),
+      el('div', { class: 'table-wrap' }, el('table', { class: 'vtable' },
+        el('thead', null, el('tr', null,
+          el('th', { scope: 'col', text: 'predicted odds' }), el('th', { scope: 'col', text: 'n' }),
+          el('th', { scope: 'col', text: 'predicted mean' }), el('th', { scope: 'col', text: 'realised share' }))),
+        rt)));
   }
 
   // ---------------------------------------------------------------- detail
@@ -395,14 +428,16 @@
     var r = DATA.rows.filter(function (x) { return x.slug === slug; })[0];
     if (!r) return;
     state.sel = slug;
+    var focus = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('focus');
     writeHash();
     dlg.textContent = '';
-    dlg.appendChild(el('div', { class: 'd-head' },
+    var head = el('div', { class: 'd-head' },
       el('div', null,
         el('div', { class: 'kicker', text: 'rank ' + r.rank + ' of ' + DATA.stats.board + ' · ' + r.origin }),
         el('h2', { id: 'd-title', text: r.name }),
         el('p', { class: 'sub', text: catOf(r) + ' on ' + chainsOf(r) + (r.listed_at ? ' · tracked since ' + r.listed_at : ' · listing date unreported') })),
-      el('button', { class: 'd-close', type: 'button', text: 'Close', onclick: function () { dlg.close(); } })));
+      el('button', { class: 'd-close', type: 'button', text: 'Close', onclick: function () { dlg.close(); } }));
+    dlg.appendChild(head);
 
     var contrib = el('div', { class: 'contrib' });
     var gm = DATA.stats.global_median;
@@ -427,7 +462,7 @@
       eqRow('Applied multiple (shrunk)', fmtMult(r.model.multiple)),
       eqRow('7d TVL change → growth ×', (r.model.growth_pct === null ? 'missing → 1.000' : fmtPct(r.model.growth_pct) + ' → ' + r.model.growth_multiplier.toFixed(3))),
       eqRow('Value if a token traded', fmtUsd(r.value_usd)),
-      eqRow('Launch odds — ' + r.model.odds_cohort, fmtOdds(r.launch_odds) + ' (' + r.model.odds_n + ' in cohort)'),
+      eqRow('Launch odds — ' + r.model.odds_cohort, fmtOdds(r.launch_odds) + ' (' + r.model.odds_n + ' in cohort · validated: LOO Brier ' + DATA.odds_validation.loo_brier + ', AUC ' + DATA.odds_validation.loo_auc + ')'),
       eqRow('Implied expected value', fmtUsd(r.implied_value_usd), 'total'),
       eqRow('Estimate confidence', r.model.confidence + ' — ' + (r.model.confidence === 'high' ? 'deep peer sample, no missing inputs' : r.model.confidence === 'medium' ? 'some thin evidence or a missing input' : 'thin peer sample or missing inputs')));
     why.appendChild(eq);
@@ -454,6 +489,30 @@
     np.appendChild(peq);
     dlg.appendChild(np);
 
+    var e = r.econ;
+    var wmax = Math.max(e.gross_usd, 1);
+    var wfall = el('div', { class: 'wf' },
+      [['expected gross (5% of implied EV × deposit weight)', e.gross_usd, 'g'],
+       ['− gas (' + (r.chains && r.chains.length ? 'cheapest listed chain' : 'est.') + ')', -e.gas_usd, 'c'],
+       ['− swap / deposit fees', -e.fee_usd, 'c'],
+       ['− T-bill interest foregone', -e.tbill_usd, 'c'],
+       ['net — over ' + e.hours + 'h hands-on', e.net_usd, e.net_usd >= 0 ? 'g' : 'c']].map(function (w) {
+        return el('div', { class: 'wrow' },
+          el('span', { text: w[0] }),
+          el('div', { class: 'wtrack' }, el('i', { class: w[2], style: 'width:' + Math.max(1.5, Math.round(100 * Math.abs(w[1]) / wmax)) + '%' })),
+          el('b', { class: w[1] < 0 ? 'neg' : 'pos', text: (w[1] < 0 ? '−' : '') + fmtUsd(Math.abs(w[1])) }));
+      }));
+    var econ = el('section', { class: 'd-sec', id: 'd-econ' }, el('h3', { text: 'Cost waterfall — the plan priced, not promised' }));
+    econ.appendChild(wfall);
+    econ.appendChild(el('div', { class: 'bandbox' },
+      el('b', { text: '$' + e.net_per_hour.toFixed(2) + '/hour net' }),
+      document.createTextNode(' — ' + r.verdict + '. Assumptions (declared): a token allocates ' +
+        (DATA.model.airdrop_share * 100) + '% of implied EV to users; the eligible farming base is ' +
+        (DATA.model.farmer_share * 100) + '% of TVL; fees ' + (DATA.model.fee_rate * 100) + '%; parked capital foregoes ' +
+        (DATA.model.tbill_rate * 100) + '%/yr T-bills. Airdrop pool here: ' + fmtUsd(e.pool_usd) + '; deposit weight ' +
+        (e.capture_weight * 100).toFixed(4) + '% of that base.')));
+    dlg.appendChild(econ);
+
     var plan = el('section', { class: 'd-sec' }, el('h3', { text: 'Farm plan — day, cost, tx count; ' + r.verdict + ' verdict' }));
     var ol = el('ol', { class: 'steps' });
     r.farm_steps.forEach(function (s) {
@@ -467,6 +526,13 @@
     dlg.appendChild(plan);
 
     if (!dlg.open) dlg.showModal();
+    if (focus) {
+      var target = focus === 'econ' ? econ : focus === 'plan' ? plan : focus === 'peers' ? np : null;
+      if (target) {
+        var node = target;
+        while ((node = node.previousElementSibling) && node !== head) node.style.display = 'none';
+      }
+    }
   }
 
   // ---------------------------------------------------------------- render

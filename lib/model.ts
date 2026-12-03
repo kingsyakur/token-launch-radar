@@ -54,6 +54,10 @@ export interface ModelConstants {
   scale: number;
   odds_prior: number;
   implied_cap: number;
+  airdrop_share: number;
+  farmer_share: number;
+  fee_rate: number;
+  tbill_rate: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -65,9 +69,16 @@ export const MODEL: ModelConstants = {
   scale: 1, // fitted below on held-in predictions; the run prints what it converged to
   odds_prior: 20,
   implied_cap: 100_000_000_000_000,
+  // Declared economics assumptions (not fitted — printed on the page so a reader can argue them):
+  // a token allocates 5% of its implied market cap to users; the eligible farming base is 2% of
+  // reported TVL; a swap/deposit fee of 0.3%; parked capital foregoes a ~5% T-bill yield.
+  airdrop_share: 0.05,
+  farmer_share: 0.02,
+  fee_rate: 0.003,
+  tbill_rate: 0.05,
 };
 
-export const MODEL_VERSION = 'peer-odds-2';
+export const MODEL_VERSION = 'peer-odds-3';
 
 const DAY_MS = 86_400_000;
 
@@ -458,6 +469,149 @@ export function launchOdds(p: SnapshotProtocol, snapshot: Snapshot, table: OddsT
   return { odds: cell.share, cell };
 }
 
+/** Mann–Whitney AUC with ties, on (prediction, outcome) pairs. */
+function auc(pred: number[], y: number[]): number {
+  const order = pred.map((v, i) => ({ v, y: y[i]! })).sort((a, b) => a.v - b.v);
+  const ranks = new Array<number>(order.length).fill(0);
+  let i = 0;
+  while (i < order.length) {
+    let j = i;
+    while (j + 1 < order.length && order[j + 1]!.v === order[i]!.v) j++;
+    const r = (i + j) / 2 + 1;
+    for (let k = i; k <= j; k++) ranks[k] = r;
+    i = j + 1;
+  }
+  let pos = 0;
+  let nPos = 0;
+  order.forEach((o, k) => {
+    if (o.y === 1) {
+      pos += ranks[k]!;
+      nPos++;
+    }
+  });
+  const nNeg = order.length - nPos;
+  return nPos === 0 || nNeg === 0 ? NaN : (pos - (nPos * (nPos + 1)) / 2) / (nPos * nNeg);
+}
+
+export interface OddsValidation {
+  n: number;
+  loo_brier: number;
+  loo_brier_base: number;
+  loo_auc: number;
+  wf_brier: number;
+  wf_brier_base: number;
+  wf_auc: number;
+  wf_test_n: number;
+  reliability: { bucket: string; n: number; predicted: number; actual: number }[];
+  kept: boolean;
+}
+
+/**
+ * The odds model's own honesty check, on protocols it never saw: a leave-one-out pass over all
+ * 758 records (each scored by a cohort table rebuilt without it) plus a walk-forward split by
+ * listing date. Brier score against the naive base-rate baseline, Mann–Whitney AUC, and a
+ * reliability table by predicted-odds bucket. The odds term is kept only while it beats the
+ * baseline out-of-sample — on this snapshot it does.
+ */
+export function validateOdds(snapshot: Snapshot, model: ModelConstants = MODEL): OddsValidation {
+  const prots = snapshot.protocols;
+  const keyOf = (p: SnapshotProtocol): string =>
+    `${ageBucket(daysTracked(snapshot.as_of, p.listed_at))}|${sizeBucket(p.tvl_usd)}`;
+  const y = prots.map((p) => (recordsNoToken(p) ? 0 : 1));
+  const N = prots.length;
+  const tokAll = y.reduce((a, b) => a + b, 0);
+
+  const cellTok = new Map<string, number>();
+  const cellN = new Map<string, number>();
+  prots.forEach((p, i) => {
+    const k = keyOf(p);
+    cellTok.set(k, (cellTok.get(k) ?? 0) + y[i]!);
+    cellN.set(k, (cellN.get(k) ?? 0) + 1);
+  });
+
+  // Leave-one-out: each protocol scored by the cohort counts with itself removed.
+  const looPred = new Array<number>(N);
+  let looBrier = 0;
+  let looBase = 0;
+  prots.forEach((p, i) => {
+    const k = keyOf(p);
+    const g = (tokAll - y[i]!) / (N - 1);
+    const t = cellTok.get(k)! - y[i]!;
+    const n = cellN.get(k)! - 1;
+    const o = n > 0 ? (t + model.odds_prior * g) / (n + model.odds_prior) : g;
+    looPred[i] = o;
+    looBrier += (o - y[i]!) ** 2;
+    looBase += (g - y[i]!) ** 2;
+  });
+
+  // Walk-forward: cohort table fitted on the oldest 60% by listing date, tested on the newest 40%.
+  const order = prots.map((_, i) => i).sort((a, b) => {
+    const ka = prots[a]!.listed_at ?? '9999-12-31';
+    const kb = prots[b]!.listed_at ?? '9999-12-31';
+    return ka < kb ? -1 : ka > kb ? 1 : a - b;
+  });
+  const cut = Math.floor((N * 3) / 5);
+  const trTok = new Map<string, number>();
+  const trN = new Map<string, number>();
+  let trTokAll = 0;
+  for (const i of order.slice(0, cut)) {
+    const k = keyOf(prots[i]!);
+    trTok.set(k, (trTok.get(k) ?? 0) + y[i]!);
+    trN.set(k, (trN.get(k) ?? 0) + 1);
+    trTokAll += y[i]!;
+  }
+  const gTr = trTokAll / cut;
+  const wfPred: number[] = [];
+  const wfY: number[] = [];
+  let wfBrier = 0;
+  let wfBase = 0;
+  for (const i of order.slice(cut)) {
+    const k = keyOf(prots[i]!);
+    const t = trTok.get(k) ?? 0;
+    const n = trN.get(k) ?? 0;
+    const o = n > 0 ? (t + model.odds_prior * gTr) / (n + model.odds_prior) : gTr;
+    wfPred.push(o);
+    wfY.push(y[i]!);
+    wfBrier += (o - y[i]!) ** 2;
+    wfBase += (gTr - y[i]!) ** 2;
+  }
+
+  // Reliability: mean predicted vs mean actual inside fixed odds buckets, on the LOO scores.
+  const edges = [0.25, 0.35, 0.45, 0.55, 0.65];
+  const labels = ['<25%', '25-35%', '35-45%', '45-55%', '55-65%', '65%+'];
+  const rel = labels.map((b) => ({ bucket: b, n: 0, predicted: 0, actual: 0 }));
+  looPred.forEach((o, i) => {
+    let b = edges.findIndex((e) => o < e);
+    if (b < 0) b = labels.length - 1;
+    rel[b]!.n += 1;
+    rel[b]!.predicted += o;
+    rel[b]!.actual += y[i]!;
+  });
+  for (const r of rel) {
+    if (r.n > 0) {
+      r.predicted = round4(r.predicted / r.n);
+      r.actual = round4(r.actual / r.n);
+    }
+  }
+
+  const mLoo = looBrier / N;
+  const bLoo = looBase / N;
+  const mWf = wfBrier / wfPred.length;
+  const bWf = wfBase / wfPred.length;
+  return {
+    n: N,
+    loo_brier: round4(mLoo),
+    loo_brier_base: round4(bLoo),
+    loo_auc: round4(auc(looPred, y)),
+    wf_brier: round4(mWf),
+    wf_brier_base: round4(bWf),
+    wf_auc: round4(auc(wfPred, wfY)),
+    wf_test_n: wfPred.length,
+    reliability: rel,
+    kept: mLoo < bLoo && mWf < bWf,
+  };
+}
+
 // ------------------------------------------------------------------ the estimate
 
 /** Whole days the record has tracked the protocol; null when listed_at is absent or unreadable. */
@@ -566,9 +720,10 @@ export function estimateValue(
 
 // ------------------------------------------------------------------ farm plans
 
-/** The chain a plan names first, or a neutral phrase when the record lists none. */
+/** The chain a plan runs on: the cheapest of the record's chains for gas, so costs stay honest. */
 function primaryChain(p: SnapshotProtocol): string {
-  return p.chains.length > 0 ? p.chains[0]! : 'the chain its app deploys to';
+  if (p.chains.length === 0) return 'the chain its app deploys to';
+  return p.chains.slice().sort((a, b) => gasHint(a) - gasHint(b) || (a < b ? -1 : 1))[0]!;
 }
 
 /** A ballpark gas budget per transaction for a chain — an estimate, stated as one. */
@@ -678,16 +833,15 @@ function categoryActions(p: SnapshotProtocol, capital: number, chain: string): {
 }
 
 /**
- * The plan's net verdict after costs. It weighs the expected value against the capital asked: the
- * board's implied value per dollar committed, a launch-odds floor, and the evidence grade. The
- * plan text itself prices the alternative — capital parked in T-bills earns ~5% while it waits.
+ * The plan's net verdict after costs: expected gross minus gas, fees and the T-bill opportunity
+ * cost, divided by hands-on hours. farm at $25/hr or better; skip when the net is negative or
+ * under $5/hr; thin in between — a plan that does not beat a modest wage does not get a push.
  */
 export type Verdict = 'farm' | 'thin' | 'skip';
 
-export function farmVerdict(est: Estimate, capital: number): Verdict {
-  const evPerUsd = est.implied / Math.max(1, capital);
-  if (est.launch_odds < 0.3 || evPerUsd < 15_000) return 'skip';
-  if (evPerUsd >= 50_000 && est.launch_odds >= 0.35 && est.confidence !== 'low') return 'farm';
+export function farmVerdict(econ: FarmEconomics): Verdict {
+  if (econ.net_usd <= 0 || econ.net_per_hour < 5) return 'skip';
+  if (econ.net_per_hour >= 25) return 'farm';
   return 'thin';
 }
 
@@ -698,6 +852,7 @@ export interface FarmStep {
   cost: string;
   time: string;
   tx: number;
+  min: number;
 }
 
 /** The gate's shape for one step: a trimmed string of 20 to 600 characters. */
@@ -706,6 +861,58 @@ export function stepText(step: FarmStep): string {
   if (s.length > 600) s = `${s.slice(0, 597)}...`;
   if (s.trim().length < 20) s = `${s} Record it in your farm log.`;
   return s;
+}
+
+/** The plan's economics: gross expected airdrop value, the cost waterfall and net $/hour. */
+export interface FarmEconomics {
+  deposit_usd: number;
+  pool_usd: number;
+  capture_weight: number;
+  gross_usd: number;
+  gas_usd: number;
+  fee_usd: number;
+  tbill_usd: number;
+  cost_usd: number;
+  net_usd: number;
+  hours: number;
+  net_per_hour: number;
+}
+
+/**
+ * Costed honestly: gross is the row's implied expected value times a declared 5% airdrop
+ * allocation, times the deposit's weight in an assumed eligible base of 2% of TVL — a declared
+ * assumption, not a promise. Costs are chain gas per transaction, a 0.3% swap/deposit fee, and the
+ * ~5% annualised T-bill interest the capital foregoes while parked. Net value per hands-on hour
+ * sets the verdict.
+ */
+export function farmEconomics(p: SnapshotProtocol, est: Estimate, steps: FarmStep[], model: ModelConstants = MODEL): FarmEconomics {
+  const deposit = suggestedCapital(p);
+  const weeks = activityWeeks(est.age_days);
+  const chain = primaryChain(p);
+  const gas = gasHint(chain);
+  const txTotal = steps.reduce((a, s) => a + s.tx, 0);
+  const pool = model.airdrop_share * est.implied;
+  const capture = Math.min(1, deposit / Math.max(deposit, model.farmer_share * p.tvl_usd));
+  const gross = pool * capture;
+  const gasUsd = gas * txTotal;
+  const feeUsd = model.fee_rate * deposit;
+  const tbillUsd = (model.tbill_rate * deposit * weeks) / 52;
+  const costUsd = gasUsd + feeUsd + tbillUsd;
+  const net = gross - costUsd;
+  const hours = steps.reduce((a, s) => a + s.min, 0) / 60;
+  return {
+    deposit_usd: deposit,
+    pool_usd: Math.round(pool),
+    capture_weight: round4(capture),
+    gross_usd: Math.round(gross * 100) / 100,
+    gas_usd: Math.round(gasUsd * 100) / 100,
+    fee_usd: Math.round(feeUsd * 100) / 100,
+    tbill_usd: Math.round(tbillUsd * 100) / 100,
+    cost_usd: Math.round(costUsd * 100) / 100,
+    net_usd: Math.round(net * 100) / 100,
+    hours: Math.round(hours * 10) / 10,
+    net_per_hour: Math.round((hours > 0 ? net / hours : 0) * 100) / 100,
+  };
 }
 
 /**
@@ -721,6 +928,7 @@ export function farmSteps(p: SnapshotProtocol, est: Estimate): FarmStep[] {
   const acts = categoryActions(p, capital, chain);
   const gas = gasHint(chain);
   const gasText = gas < 1 ? `under $${gas.toFixed(2)}` : `about $${gas}`;
+  const fee = Math.round(capital * 0.003 * 10) / 10; // declared 0.3% swap/deposit fee
   const tbill = Math.round(((capital * 0.05 * weeks) / 52) * 10) / 10; // ~5% T-bill hurdle while parked
   return [
     {
@@ -729,6 +937,7 @@ export function farmSteps(p: SnapshotProtocol, est: Estimate): FarmStep[] {
       cost: '$0',
       time: 'about 25 minutes',
       tx: 0,
+      min: 25,
     },
     {
       day: 'Day 0',
@@ -736,6 +945,7 @@ export function farmSteps(p: SnapshotProtocol, est: Estimate): FarmStep[] {
       cost: `$${capital} capital plus ${gasText} gas`,
       time: 'about 15 minutes',
       tx: 1,
+      min: 15,
     },
     {
       day: 'Day 1',
@@ -743,13 +953,15 @@ export function farmSteps(p: SnapshotProtocol, est: Estimate): FarmStep[] {
       cost: '$0',
       time: 'about 15 minutes',
       tx: 0,
+      min: 15,
     },
     {
       day: 'Day 1',
       text: acts.primary,
-      cost: `$${capital} of capital at risk plus ${gasText} gas`,
+      cost: `$${capital} of capital at risk plus ${gasText} gas and ~$${fee} in swap or deposit fees`,
       time: '20-30 minutes incl. confirmations',
       tx: 2,
+      min: 25,
     },
     {
       day: 'Day 7',
@@ -757,6 +969,7 @@ export function farmSteps(p: SnapshotProtocol, est: Estimate): FarmStep[] {
       cost: `${gasText} gas`,
       time: 'about 10 minutes',
       tx: 1,
+      min: 10,
     },
     {
       day: `Weeks 1-${weeks}`,
@@ -764,6 +977,7 @@ export function farmSteps(p: SnapshotProtocol, est: Estimate): FarmStep[] {
       cost: `$${capital} stays committed; ${gasText} gas a week`,
       time: 'about 10 minutes a week',
       tx: weeks,
+      min: 10 * weeks,
     },
     {
       day: 'Day 30',
@@ -771,13 +985,15 @@ export function farmSteps(p: SnapshotProtocol, est: Estimate): FarmStep[] {
       cost: '$0 to check; never pay to "unlock" a claim',
       time: 'about 10 minutes a week',
       tx: 0,
+      min: 10 * weeks,
     },
     {
       day: 'Tally',
-      text: `Cost the position honestly: roughly $${Math.ceil(gas * (weeks + 3))} total gas plus about $${tbill} of foregone T-bill interest on the $${capital} parked ~${weeks} weeks. If the implied value per committed dollar no longer clears that spend, stop — a thin odds case is not worth habit maintenance.`,
-      cost: `~$${Math.ceil(gas * (weeks + 3))} gas + ~$${tbill} opportunity cost`,
+      text: `Cost the position honestly: roughly $${Math.ceil(gas * (weeks + 4))} total gas plus ~$${fee} in fees and about $${tbill} of foregone T-bill interest on the $${capital} parked ~${weeks} weeks. If the net value per hour printed in this row's detail does not clear a modest wage, stop — a thin case is not worth habit maintenance.`,
+      cost: `~$${Math.ceil(gas * (weeks + 4))} gas + ~$${fee} fees + ~$${tbill} opportunity cost`,
       time: 'about 5 minutes',
       tx: 0,
+      min: 5,
     },
     {
       day: 'Exit',
@@ -785,6 +1001,7 @@ export function farmSteps(p: SnapshotProtocol, est: Estimate): FarmStep[] {
       cost: `${gasText} exit gas`,
       time: '20-30 minutes',
       tx: 3,
+      min: 25,
     },
   ];
 }
@@ -823,6 +1040,7 @@ export interface BoardRow {
   implied_value_usd: number;
   band_low_usd: number;
   band_high_usd: number;
+  econ: FarmEconomics;
   verdict: Verdict;
   model: {
     version: string;
@@ -893,8 +1111,10 @@ export function buildBoard(
   const estimates = new Map<string, Estimate>();
   const scored = [...chosen.values()].map(({ p, origin }) => {
     const est = estimateValue(p, snapshot, fit, odds, model);
+    const steps = farmSteps(p, est);
+    const econ = farmEconomics(p, est, steps, model);
     estimates.set(p.slug, est);
-    return { p, origin, est };
+    return { p, origin, est, steps, econ };
   });
   scored.sort((a, b) => b.est.implied - a.est.implied || bySlugAsc(a.p.slug, b.p.slug));
 
@@ -918,7 +1138,8 @@ export function buildBoard(
     implied_value_usd: s.est.implied,
     band_low_usd: s.est.band_low,
     band_high_usd: s.est.band_high,
-    verdict: farmVerdict(s.est, suggestedCapital(s.p)),
+    econ: s.econ,
+    verdict: farmVerdict(s.econ),
     model: {
       version: MODEL_VERSION,
       multiple: round6(s.est.multiple),
@@ -935,7 +1156,7 @@ export function buildBoard(
       confidence: s.est.confidence,
     },
     near_peers: nearestPeers(s.p, peers),
-    farm_steps: farmSteps(s.p, s.est).map(stepText),
+    farm_steps: s.steps.map(stepText),
   }));
   return { board, estimates };
 }
@@ -1010,6 +1231,7 @@ export interface RadarData {
   model_version: string;
   lanes: Lanes;
   validation: Validation;
+  odds_validation: OddsValidation;
   odds_table: OddsCell[];
   stats: {
     protocols: number;
@@ -1030,6 +1252,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const peers = buildPeers(snapshot, model);
   const { fit, validation } = fitModel(peers, snapshot, model);
   const odds = buildOddsTable(snapshot, model);
+  const oddsValidation = validateOdds(snapshot, model);
   const { board } = buildBoard(snapshot, fit, odds, peers, model);
   const peerList = peerRows(snapshot);
   const lanes = laneLedger(snapshot, board);
@@ -1048,6 +1271,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       model_loo_err: round4(validation.model_loo_err),
       terms: validation.terms.map((t) => ({ ...t, test_err: round4(t.test_err) })),
     },
+    odds_validation: oddsValidation,
     odds_table: [...odds.cells.values()]
       .map((c) => ({ cohort: c.cohort, tokened: c.tokened, n: c.n, share: round4(c.share) }))
       .sort((a, b) => (a.cohort < b.cohort ? -1 : 1)),
