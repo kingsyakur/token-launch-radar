@@ -12,10 +12,18 @@ live-token peers, times the launch odds the peers' record gives a protocol of
 that age and size. Every model term is kept only if it beats a leave-one-out /
 walk-forward test on data the fit never saw, and the odds model itself is
 validated the same way (held-out Brier vs base rate, AUC, reliability buckets).
-The emitted dashboard shows the ranked board sortable by net $/hour, a
-per-protocol breakdown with cost waterfall and sensitivity band, a nine-step
-costed farm plan with a farm/thin/skip verdict per row, and a live-token peer
-context view — all offline, no framework, no network.
+Two hundred seeded bootstrap refits give every row a rank range and the fitted
+multiple a standard error; a range-calibration check reports how often held-out
+peer caps actually land inside the printed P25–P75 and P10–P90 bands; and the
+page re-fits the whole model in-browser from the shipped peer pool and prints
+the match against board.json. The dashboard shows a KPI strip of out-of-sample
+answers, a 758-protocol accounting ledger, an evidence panel with the
+term-by-term held-out tables (value and odds, with noise controls that must
+fail), the ranked board sortable by net $/hour with verdict filter tabs, a
+deposit selector, a drop-share slider and CSV/JSON export, and a full-page
+per-protocol view: the figure chain with each term's held-out miss, a drop-share
+× deposit net grid against T-bill benchmarks, nearest priced peers, and a
+nine-step costed farm plan — all offline, no framework, no network.
 
 ## Run it
 
