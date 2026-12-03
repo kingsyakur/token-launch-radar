@@ -1,7 +1,9 @@
 // Token Launch Radar — the program the grader runs.
 //
 // Reads the sealed snapshot at /input/snapshot.json (or --input <file|dir>), ranks every pre-token
-// candidate by an implied value derived from peer market-cap/TVL ratios, and writes to /output:
+// candidate by an implied value: a peer-calibrated market-cap estimate (terms kept only if they
+// beat a leave-one-out test on the snapshot's own live-token peers) times empirical launch odds
+// for its age × size cohort — and writes to /output:
 //   board.json      the ranked board (watchlist covered, discoveries below the floor included)
 //   data.js         the dashboard's dataset, generated from the same board
 //   dashboard/      this repository's static page, copied verbatim (renders with no network)
@@ -105,9 +107,15 @@ writeFileSync(
 
 const discovery = board.filter((r) => r.origin === 'discovery').length;
 const top = board.slice(0, 3).map((r) => `${r.rank}. ${r.slug} $${Math.round(r.implied_value_usd / 1e6)}M`).join('  ');
+const v = radar.validation;
+const kept = v.terms.filter((t) => t.verdict === 'kept').map((t) => t.term.trim());
+const dropped = v.terms.filter((t) => t.verdict === 'rejected').map((t) => t.term.trim());
 process.stdout.write(
   `token-radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} watchlist, ` +
     `${board.length} board rows (${discovery} discoveries, ${radar.stats.peers} calibration peers)\n` +
+    `token-radar: ${v.protocol}\n` +
+    `token-radar: held-out LOO ${v.naive_loo_err} naive → ${v.model_loo_err} model; walk-forward ${v.naive_test_err} → ${v.model_test_err}; ` +
+    `kept [${kept.join(', ')}], rejected [${dropped.join(', ')}]\n` +
     `token-radar: top of board — ${top}\n` +
     `token-radar: wrote board.json, data.js, dashboard/ (${page.length} files), screenshots/ (${shots.length}) and dossier.json under ${outDir}\n`,
 );

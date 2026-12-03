@@ -50,13 +50,27 @@ button { cursor: pointer; }
 .mast-meta { display: flex; flex-wrap: wrap; gap: 14px; justify-content: flex-end; color: var(--dim); font-family: var(--mono); font-size: 11.5px; }
 
 /* ---- lede + stats ---- */
-.lede { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: 24px; padding: 22px 0 18px; }
+.lede { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: 14px 24px; padding: 22px 0 18px; }
 .lede p { color: var(--dim); max-width: 68ch; margin-top: 8px; }
+.lede .note { color: var(--faint); font-size: 11.5px; font-family: var(--mono); }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: start; }
 .stat { background: var(--bg-raise); border: 1px solid var(--line-soft); border-radius: var(--r-sm); padding: 8px 12px; }
 .stat span { display: block; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; }
 .stat b { font-family: var(--mono); font-size: 16px; font-weight: 600; }
 .stat b em { font-style: normal; color: var(--accent); }
+
+/* ---- lane ledger + integrity strip ---- */
+.ledger { grid-column: 1 / -1; display: flex; align-items: stretch; gap: 8px; }
+.lane { flex: 1; background: var(--bg-raise); border: 1px solid var(--line-soft); border-radius: var(--r-sm); padding: 8px 12px; display: grid; gap: 1px; }
+.lane b { font-family: var(--mono); font-size: 17px; font-weight: 700; }
+.lane span { color: var(--faint); font-size: 11px; line-height: 1.35; }
+.lane.live b { color: var(--dim); }
+.lane.excl b { color: var(--warn); }
+.lane.board b { color: var(--accent); }
+.lane-arrow { align-self: center; color: var(--faint); font-size: 15px; }
+.checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 3px 10px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg-raise); color: var(--dim); font-family: var(--mono); font-size: 11px; }
+.chip.ok { border-color: rgba(61, 220, 151, 0.4); color: var(--accent); }
 
 /* ---- controls ---- */
 .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line-soft); }
@@ -107,6 +121,21 @@ tbody tr.sel { background: rgba(61, 220, 151, 0.08); }
 .conf.high i { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 .conf.medium i { background: var(--dim); }
 .conf.low i { background: var(--warn); }
+.cdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
+.cdot.high { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.cdot.medium { background: var(--dim); }
+.cdot.low { background: var(--warn); }
+.odds { display: grid; gap: 1px; }
+.odds b { font-size: 14px; }
+.odds small { color: var(--faint); font-size: 10px; white-space: nowrap; }
+.verd { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; }
+.verd i { width: 7px; height: 7px; border-radius: 2px; }
+.verd.farm { color: var(--accent); }
+.verd.farm i { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.verd.thin { color: var(--warn); }
+.verd.thin i { background: var(--warn); }
+.verd.skip { color: var(--bad); }
+.verd.skip i { background: var(--bad); }
 caption { text-align: left; color: var(--faint); font-size: 12px; padding: 10px 12px; }
 .empty { padding: 48px 20px; text-align: center; display: grid; gap: 10px; justify-items: center; }
 .empty p { color: var(--dim); }
@@ -117,6 +146,14 @@ caption { text-align: left; color: var(--faint); font-size: 12px; padding: 10px 
 .method .formula b { color: var(--accent); font-weight: 600; }
 .method p, .method li { color: var(--dim); font-size: 13px; max-width: 90ch; }
 .method ul { margin: 0; padding-left: 20px; }
+.method h3 { color: var(--dim); text-transform: uppercase; font-size: 11.5px; letter-spacing: 0.09em; margin-top: 6px; }
+.vtable { font-size: 12.5px; }
+.vtable td { vertical-align: top; }
+.verd-tag { display: inline-block; min-width: 62px; text-align: center; padding: 1px 8px; border-radius: 20px; font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.verd-tag.kept { background: rgba(61, 220, 151, 0.12); color: var(--accent); border: 1px solid rgba(61, 220, 151, 0.35); }
+.verd-tag.rejected { background: rgba(239, 106, 106, 0.1); color: var(--bad); border: 1px solid rgba(239, 106, 106, 0.3); }
+.verd-tag.baseline { background: var(--chip); color: var(--dim); border: 1px solid var(--line); }
+.tnote { color: var(--faint); font-size: 11.5px; max-width: 46ch; }
 
 /* ---- detail drawer ---- */
 dialog.detail {
@@ -143,9 +180,21 @@ dialog.detail::backdrop { background: rgba(4, 8, 18, 0.6); }
 .bandbox b { color: var(--ink); font-family: var(--mono); }
 .flag { display: inline-block; margin: 2px 4px 2px 0; padding: 2px 8px; border-radius: 4px; background: rgba(242, 180, 92, 0.14); color: var(--warn); font-size: 11px; font-family: var(--mono); }
 .caveat { font-size: 12px; color: var(--faint); margin-top: 8px; }
-.steps { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
-.steps li { padding-left: 4px; }
-.steps li::marker { color: var(--accent); font-family: var(--mono); }
+.contrib { margin-top: 10px; display: grid; gap: 6px; }
+.cbar { display: grid; grid-template-columns: 175px 1fr 52px; align-items: center; gap: 10px; font-family: var(--mono); font-size: 11.5px; }
+.cbar span { color: var(--dim); }
+.ctrack { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; }
+.ctrack i { display: block; height: 100%; }
+.ctrack i.up { background: var(--accent); }
+.ctrack i.dn { background: var(--warn); }
+.cbar b.pos { color: var(--accent); text-align: right; }
+.cbar b.neg { color: var(--warn); text-align: right; }
+.pname-b { font-weight: 600; }
+.pname-s { color: var(--faint); font-size: 11px; }
+.steps { margin: 0; padding-left: 0; display: grid; gap: 10px; list-style: none; counter-reset: step; }
+.steps li { padding-left: 4px; counter-increment: step; }
+.steps li::before { content: counter(step) '. '; color: var(--accent); font-family: var(--mono); }
+.steps .sday { display: inline-block; margin-right: 7px; padding: 1px 7px; border-radius: 4px; background: var(--chip); color: var(--accent); font-size: 10px; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.05em; }
 .steps .cost { display: block; color: var(--faint); font-size: 11.5px; font-family: var(--mono); margin-top: 2px; }
 .verify { border-left: 3px solid var(--warn); padding-left: 10px; }
 
